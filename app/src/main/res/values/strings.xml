@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">WAP</string>
+    <string name="xposed_description">WhatsApp Plus features unlocked</string>
+</resources>

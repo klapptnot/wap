@@ -1,0 +1,18 @@
+# .makeup.yaml: project settings for girl
+project:
+  module: app
+
+app:
+  package: ari.wap
+  activity: .MainActivity
+
+build:
+  variant: release
+
+logging: lifecycle
+stacktrace: off
+
+console:
+  mode: rich
+  non-interactive: true
+
