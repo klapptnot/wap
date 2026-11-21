@@ -9,10 +9,12 @@ app:
 build:
   variant: release
 
+gradle:
+  use-wrapper: false
+
 logging: lifecycle
 stacktrace: off
 
 console:
   mode: rich
   non-interactive: true
-

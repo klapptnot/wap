@@ -1,6 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+
+val signingProps =
+    Properties().apply {
+        rootProject
+            .file("keystore.properties")
+            .takeIf { it.exists() }
+            ?.inputStream()
+            ?.use { load(it) }
+    }
+
+fun signing(key: String): String? = System.getenv(key) ?: signingProps.getProperty(key)
 
 android {
     namespace = "ari.wap"
@@ -10,8 +24,22 @@ android {
         applicationId = "ari.wap"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.2"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file(signing("KEYSTORE_FILE") ?: "keystore/release.jks")
+            storePassword = signing("KEYSTORE_PASSWORD")
+            keyAlias = signing("KEY_ALIAS")
+            keyPassword = signing("KEY_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("release") }
+        release { signingConfig = signingConfigs.getByName("release") }
     }
 
     compileOptions {
