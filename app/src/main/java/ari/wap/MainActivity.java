@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -43,6 +44,7 @@ import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -172,6 +174,10 @@ public class MainActivity extends Activity implements XposedServiceHelper.OnServ
         parseApply.setText("Parse and apply");
         parseApply.setOnClickListener(v -> parseAndApply());
 
+        Button search = new Button(this);
+        search.setText("Search");
+        search.setOnClickListener(v -> searchAndApply());
+
         Button appInfo = new Button(this);
         appInfo.setText("WhatsApp app info");
         appInfo.setOnClickListener(v -> openAppInfo());
@@ -180,7 +186,7 @@ public class MainActivity extends Activity implements XposedServiceHelper.OnServ
         launch.setText("Open WhatsApp");
         launch.setOnClickListener(v -> openWhatsApp());
 
-        buttons = new Button[]{parseApply, appInfo, launch};
+        buttons = new Button[]{parseApply, search, appInfo, launch};
 
         // log box: monospaced, read-only, scrolls, long press clears
         log = new TextView(this);
@@ -222,8 +228,8 @@ public class MainActivity extends Activity implements XposedServiceHelper.OnServ
         root.addView(amoledRow);
         if (dynamicRow != null) root.addView(dynamicRow);
         smali = field(root, "SMALI", DEF_SMALI);
-        root.addView(buttonRow(parseApply, appInfo));
-        root.addView(buttonRow(launch, null));
+        root.addView(buttonRow(parseApply, search));
+        root.addView(buttonRow(appInfo, launch));
         root.addView(featuresRow);
         root.addView(log, logParams());
         setContentView(root);
@@ -607,6 +613,37 @@ public class MainActivity extends Activity implements XposedServiceHelper.OnServ
         logLines.add(new LogLine(stamp + " " + text, kind));
         while (logLines.size() > LOG_MAX) logLines.remove(0);
         renderLog(true);
+    }
+
+    private void searchAndApply() {
+        setMessage("Searching WhatsApp...", true);
+        new Thread(() -> {
+            try {
+                ApplicationInfo ai = getPackageManager().getApplicationInfo(WHATSAPP, 0);
+                List<String> paths = new ArrayList<>();
+                if (ai.sourceDir != null) paths.add(ai.sourceDir);
+                if (ai.splitSourceDirs != null) Collections.addAll(paths, ai.splitSourceDirs);
+
+                Dex.Result result = Dex.find(paths);
+                runOnUiThread(() -> {
+                    if (result.ref == null) {
+                        StringBuilder sb = new StringBuilder("Not working: ").append(result.error);
+                        if (!result.candidates.isEmpty()) {
+                            sb.append(" | candidates:");
+                            for (Dex.Ref r : result.candidates) sb.append(' ').append(r.smali());
+                        }
+                        sb.append(" | apks: ").append(result.paths);
+                        setMessage(sb.toString(), false);
+                        return;
+                    }
+                    smali.setText(result.ref.smali());
+                    parseAndApply();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> setMessage(
+                        "Not working: " + t.getClass().getSimpleName() + ": " + t.getMessage(), false));
+            }
+        }, "wap-search").start();
     }
 
     private void parseAndApply() {
