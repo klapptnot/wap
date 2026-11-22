@@ -54,13 +54,16 @@ public class Hook extends XposedModule {
             Class<?> pc = Class.forName(pclsName, false, classLoader);
             Method target = null;
 
-            for (Method m : c.getDeclaredMethods()) {
-                if (!m.getName().equals(methodName)) continue;
-                if (m.getReturnType() != boolean.class) continue;
-                Class<?>[] p = m.getParameterTypes();
-                if (p.length == 1 && p[0] == pc) {
-                    target = m;
-                    break;
+            // the call site owner can be a subclass of the declaring class
+            for (Class<?> k = c; k != null && target == null; k = k.getSuperclass()) {
+                for (Method m : k.getDeclaredMethods()) {
+                    if (!m.getName().equals(methodName)) continue;
+                    if (m.getReturnType() != boolean.class) continue;
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length == 1 && p[0] == pc) {
+                        target = m;
+                        break;
+                    }
                 }
             }
 

@@ -15,10 +15,10 @@ import java.util.zip.ZipFile;
 
 // Minimal, dependency-free DEX reader.
 //
-// The anchor is the non-obfuscated activity class. We decode only that class's
-// bytecode, count its invoke targets, and pick the boolean(enum) method that is
-// called exactly three times. Obfuscation renames the target every release, but
-// this call shape does not change.
+// The anchors are the non-obfuscated activity classes. We decode only their
+// bytecode, count the invoke targets of each, and pick the boolean(enum) method
+// that is called exactly three times. Obfuscation renames the target every
+// release, but this call shape does not change.
 final class Dex {
     // non-obfuscated anchors; the target method is called from all of them
     private static final String[] ACTIVITIES = {
@@ -95,6 +95,7 @@ final class Dex {
     }
 
     private static Scan candidates(File apk) throws IOException {
+        Scan scan = new Scan();
         try (ZipFile zip = new ZipFile(apk)) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
@@ -105,66 +106,62 @@ final class Dex {
                 try (InputStream in = zip.getInputStream(entry)) {
                     data = readAll(in);
                 }
-                Scan scan = scanActivity(data);
-                if (scan.activityFound) return scan;
+                scanActivities(data, scan);
             }
-        }
-        return new Scan();
-    }
-
-    private static Scan scanActivity(byte[] data) {
-        Scan scan = new Scan();
-        Reader r = new Reader(data);
-        Header h = header(r);
-
-        int classDef = findClassDef(r, h, ACTIVITIES);
-        if (classDef < 0) return scan;
-        scan.activityFound = true;
-
-        r.seek(h.classDefsOff + classDef * 32 + 24);
-        int classDataOff = r.u4();
-        if (classDataOff == 0) return scan;
-
-        Map<Integer, Integer> counts = new HashMap<>();
-        r.seek(classDataOff);
-        int staticFields = r.uleb();
-        int instanceFields = r.uleb();
-        int directMethods = r.uleb();
-        int virtualMethods = r.uleb();
-        for (int i = 0; i < staticFields + instanceFields; i++) {
-            r.uleb();
-            r.uleb();
-        }
-        int methodIdx = 0;
-        for (int i = 0; i < directMethods; i++) {
-            methodIdx += r.uleb();
-            r.uleb(); // access flags
-            int codeOff = r.uleb();
-            if (codeOff != 0) scanCode(r, codeOff, counts);
-        }
-        methodIdx = 0;
-        for (int i = 0; i < virtualMethods; i++) {
-            methodIdx += r.uleb();
-            r.uleb(); // access flags
-            int codeOff = r.uleb();
-            if (codeOff != 0) scanCode(r, codeOff, counts);
-        }
-
-        for (Map.Entry<Integer, Integer> e : counts.entrySet()) {
-            if (e.getKey() < 0 || e.getKey() >= h.methodIdsSize) continue;
-            Ref ref;
-            try {
-                ref = resolve(r, h, e.getKey());
-            } catch (Throwable t) {
-                continue;
-            }
-            if (ref == null || ref.param == null) continue;
-            if (e.getValue() == CALLS) scan.candidates.add(ref);
-            else scan.detail += ref.smali() + "=" + e.getValue() + " ";
         }
         return scan;
     }
 
+    // every anchor in this dex adds its 3x candidates, deduped by name and proto
+    private static void scanActivities(byte[] data, Scan scan) {
+        Reader r = new Reader(data);
+        Header h = header(r);
+
+        for (int classDef : findClassDefs(r, h, ACTIVITIES)) {
+            scan.activityFound = true;
+
+            r.seek(h.classDefsOff + classDef * 32 + 24);
+            int classDataOff = r.u4();
+            if (classDataOff == 0) continue;
+
+            Map<Integer, Integer> counts = new HashMap<>();
+            r.seek(classDataOff);
+            int staticFields = r.uleb();
+            int instanceFields = r.uleb();
+            int directMethods = r.uleb();
+            int virtualMethods = r.uleb();
+            for (int i = 0; i < staticFields + instanceFields; i++) {
+                r.uleb();
+                r.uleb();
+            }
+            for (int i = 0; i < directMethods + virtualMethods; i++) {
+                r.uleb(); // method idx diff
+                r.uleb(); // access flags
+                int codeOff = r.uleb();
+                if (codeOff != 0) scanCode(r, codeOff, counts);
+            }
+
+            for (Map.Entry<Integer, Integer> e : counts.entrySet()) {
+                if (e.getKey() < 0 || e.getKey() >= h.methodIdsSize) continue;
+                Ref ref;
+                try {
+                    ref = resolve(r, h, e.getKey());
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (ref == null || ref.param == null) continue;
+                if (e.getValue() == CALLS) addCandidate(scan, ref);
+                else scan.detail += ref.smali() + "=" + e.getValue() + " ";
+            }
+        }
+    }
+
+    private static void addCandidate(Scan scan, Ref ref) {
+        for (Ref c : scan.candidates) {
+            if (c.name.equals(ref.name) && c.proto.equals(ref.proto)) return;
+        }
+        scan.candidates.add(ref);
+    }
 
     private static boolean isTargetEnum(List<String> apkPaths, String desc) {
         for (String path : apkPaths) {
@@ -343,20 +340,30 @@ final class Dex {
     }
 
     private static int findClassDef(Reader r, Header h, String desc) {
-        return findClassDef(r, h, new String[]{desc});
+        for (int i = 0; i < h.classDefsSize; i++) {
+            r.seek(h.classDefsOff + i * 32);
+            int classIdx = r.u4();
+            r.seek(h.typeIdsOff + classIdx * 4);
+            if (stringEquals(r, h, r.u4(), desc)) return i;
+        }
+        return -1;
     }
 
-    private static int findClassDef(Reader r, Header h, String[] descs) {
+    private static List<Integer> findClassDefs(Reader r, Header h, String[] descs) {
+        List<Integer> out = new ArrayList<>();
         for (int i = 0; i < h.classDefsSize; i++) {
             r.seek(h.classDefsOff + i * 32);
             int classIdx = r.u4();
             r.seek(h.typeIdsOff + classIdx * 4);
             int strIdx = r.u4();
             for (String desc : descs) {
-                if (stringEquals(r, h, strIdx, desc)) return i;
+                if (stringEquals(r, h, strIdx, desc)) {
+                    out.add(i);
+                    break;
+                }
             }
         }
-        return -1;
+        return out;
     }
 
     private static boolean stringEquals(Reader r, Header h, int idx, String target) {
