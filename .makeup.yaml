@@ -9,6 +9,9 @@ app:
 build:
   variant: release
 
+tasks:
+  fmt: clangFormat
+
 gradle:
   use-wrapper: false
 
@@ -16,5 +19,5 @@ logging: lifecycle
 stacktrace: off
 
 console:
-  mode: rich
+  mode: plain
   non-interactive: true
