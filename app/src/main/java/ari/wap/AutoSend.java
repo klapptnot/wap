@@ -13,7 +13,6 @@ final class AutoSend {
   static final String EXTRA_JID =
     "com.google.android.voicesearch.extra.RECIPIENT_CONTACT_CHAT_ID";
   static final String EXTRA_TOKEN = "ari.wap.AUTOSEND_TOKEN";
-  static final String EXTRA_BRIDGE = "ari.wap.BRIDGE";
 
   static final String KEY_ENABLED = "autosend_enabled";
   static final String KEY_JIDS = "autosend_jids";

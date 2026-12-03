@@ -1,0 +1,856 @@
+package ari.wap
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.libxposed.service.XposedService
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+import org.json.JSONArray
+
+data class LogLine(val text: String, val kind: Int,)
+
+data class UiMessage(val id: Long, val text: String,)
+
+data class WapSettings(
+  val hookEnabled: Boolean = true,
+  val smali: String = WapController.DEF_SMALI,
+  val logMax: Int = Settings.DEF_LOG_MAX,
+  val logChars: Int = Settings.DEF_LOG_CHARS,
+  val bridgeTtl: Int = Bridge.DEF_TTL,
+  val bridgeRate: Int = Settings.DEF_BRIDGE_RATE,
+  val contactLimit: Int = Settings.DEF_CONTACT_LIMIT,
+  val readLimit: Int = Settings.DEF_READ_LIMIT,
+  val cacheMinutes: Int = Settings.DEF_CACHE_MINUTES,
+  val queryTimeout: Int = Settings.DEF_QUERY_TIMEOUT,
+  val readyTtl: Int = Settings.DEF_READY_TTL,
+  val warmup: Int = Settings.DEF_WARMUP,
+  val allowShell: Boolean = Settings.DEF_ALLOW_SHELL,
+)
+
+data class AutoSendSettings(
+  val enabled: Boolean = false,
+  val allowGroups: Boolean = false,
+  val broadcastEnabled: Boolean = false,
+  val token: String = "",
+  val jids: String = "",
+  val broadcastHandlers: String = "",
+  val maxLen: Int = AutoSend.DEF_MAX_LEN,
+)
+
+data class Session(val id: String, val label: String,)
+
+data class AppEntry(val packageName: String, val label: String, val allowed: Boolean,)
+
+data class FeatureEntry(val name: String, val index: Int, val persists: Boolean,)
+
+enum class ThemeMode(val key: String, val label: String,) {
+  System("system", "System"),
+  Light("light", "Light"),
+  Dark("dark", "Dark"),
+  Amoled("amoled", "AMOLED"),
+}
+
+sealed interface DexSearch {
+  data class Found(val smali: String,) : DexSearch
+
+  data class Failed(val message: String,) : DexSearch
+}
+
+class WapController(private val context: Context,) {
+  companion object {
+    const val GROUP = "config"
+    const val UI_PREFS = "ui"
+    const val DEF_SMALI = "LX/0qQ;->Bpu(LX/18H;)Z"
+
+    private val SMALI =
+      Pattern.compile("^L([^;\\s]+);->([^\\s(]+)\\(([^)]*)\\)(\\S+)$")
+    private const val WHATSAPP = "com.whatsapp"
+    private const val VOICE_ACTIVITY =
+      "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity"
+    private const val LSPOSED_CODE = "5776733"
+  }
+
+  private val main = Handler(Looper.getMainLooper())
+  private val uiPrefs = context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+
+  var service by mutableStateOf<XposedService?>(null)
+    private set
+  var active by mutableStateOf(false)
+    private set
+  var message by mutableStateOf<UiMessage?>(null)
+
+  var dynamicColors by mutableStateOf(uiPrefs.getBoolean("dynamic", true))
+    private set
+  var themeMode by mutableStateOf(readThemeMode())
+    private set
+
+  var settings by mutableStateOf(WapSettings())
+    private set
+  var autoSend by mutableStateOf(AutoSendSettings())
+    private set
+
+  var features by mutableStateOf<List<FeatureEntry>>(emptyList())
+    private set
+  var enabledFeatures by mutableStateOf<Set<String>>(emptySet())
+    private set
+  var featuresDefault by mutableStateOf(false)
+    private set
+
+  var sessions by mutableStateOf<List<Session>>(emptyList())
+    private set
+  var selectedSession by mutableStateOf("")
+    private set
+
+  var apps by mutableStateOf<List<AppEntry>>(emptyList())
+    private set
+  var allowedPackages by mutableStateOf<Set<String>>(emptySet())
+    private set
+
+  var rootAvailable by mutableStateOf(false)
+    private set
+
+  val logLines = mutableStateListOf<LogLine>()
+
+  private val logReceiver =
+    object : BroadcastReceiver() {
+      override fun onReceive(ctx: Context?, intent: Intent?) {
+        if (intent == null) return
+        if (Features.ACTION_FEATURES == intent.action) {
+          mergeFeatures(intent.getStringExtra("features"))
+          return
+        }
+        val msg = intent.getStringExtra("msg") ?: return
+        addLog(msg.take(settings.logChars), intent.getIntExtra("kind", 0))
+      }
+    }
+
+  fun attach() {
+    val filter =
+      IntentFilter(Features.ACTION_LOG).apply {
+        addAction(Features.ACTION_FEATURES)
+      }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.registerReceiver(logReceiver, filter, Context.RECEIVER_EXPORTED)
+    } else {
+      context.registerReceiver(logReceiver, filter)
+    }
+    loadLocal()
+    checkRoot()
+  }
+
+  fun detach() {
+    try {
+      context.unregisterReceiver(logReceiver)
+    } catch (_: Throwable) {
+    }
+  }
+
+  fun onServiceBind(s: XposedService) {
+    service = s
+    active = true
+    loadAll()
+    addLog("Working: module active, config loaded", 1)
+  }
+
+  fun onServiceDied(s: XposedService) {
+    service = null
+    active = false
+    addLog("Not working: module inactive", 2)
+  }
+
+  fun notify(text: String) {
+    message = UiMessage(System.nanoTime(), text)
+  }
+
+  fun clearLog() {
+    logLines.clear()
+  }
+
+  fun addLog(text: String, kind: Int) {
+    val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+    logLines.add(LogLine("$stamp $text", kind))
+    while (logLines.size > settings.logMax) logLines.removeAt(0)
+  }
+
+  private fun remote(): SharedPreferences? = service?.getRemotePreferences(GROUP)
+
+  private fun loadLocal() {
+    dynamicColors = uiPrefs.getBoolean("dynamic", true)
+    themeMode = readThemeMode()
+  }
+
+  private fun readThemeMode(): ThemeMode {
+    val stored = uiPrefs.getString("theme_mode", null)
+    return ThemeMode.entries.firstOrNull { it.key == stored }
+      ?: if (uiPrefs.getBoolean("amoled", false)) {
+        ThemeMode.Amoled
+      } else {
+        ThemeMode.System
+      }
+  }
+
+  private fun loadAll() {
+    loadSettings()
+    loadAutoSend()
+    loadFeatures()
+    loadSessions()
+    loadPermissions()
+  }
+
+  private fun loadSettings() {
+    val p = remote() ?: return
+    settings =
+      WapSettings(
+        hookEnabled = p.getBoolean("enabled", true),
+        smali = p.getString("smali", DEF_SMALI) ?: DEF_SMALI,
+        logMax =
+          Settings.getInt(
+            p,
+            Settings.KEY_LOG_MAX,
+            Settings.DEF_LOG_MAX,
+            10,
+            500,
+          ),
+        logChars =
+          Settings.getInt(
+            p,
+            Settings.KEY_LOG_CHARS,
+            Settings.DEF_LOG_CHARS,
+            100,
+            1000,
+          ),
+        bridgeTtl =
+          Settings.getInt(
+            p,
+            Bridge.KEY_TTL,
+            Bridge.DEF_TTL,
+            1,
+            1440,
+          ),
+        bridgeRate =
+          Settings.getInt(
+            p,
+            Settings.KEY_BRIDGE_RATE,
+            Settings.DEF_BRIDGE_RATE,
+            0,
+            60,
+          ),
+        contactLimit =
+          Settings.getInt(
+            p,
+            Settings.KEY_CONTACT_LIMIT,
+            Settings.DEF_CONTACT_LIMIT,
+            10,
+            200,
+          ),
+        readLimit =
+          Settings.getInt(
+            p,
+            Settings.KEY_READ_LIMIT,
+            Settings.DEF_READ_LIMIT,
+            5,
+            100,
+          ),
+        cacheMinutes =
+          Settings.getInt(
+            p,
+            Settings.KEY_CACHE_MINUTES,
+            Settings.DEF_CACHE_MINUTES,
+            0,
+            60,
+          ),
+        queryTimeout =
+          Settings.getInt(
+            p,
+            Settings.KEY_QUERY_TIMEOUT,
+            Settings.DEF_QUERY_TIMEOUT,
+            1,
+            30,
+          ),
+        readyTtl =
+          Settings.getInt(
+            p,
+            Settings.KEY_READY_TTL,
+            Settings.DEF_READY_TTL,
+            5,
+            120,
+          ),
+        warmup =
+          Settings.getInt(
+            p,
+            Settings.KEY_WARMUP,
+            Settings.DEF_WARMUP,
+            1,
+            15,
+          ),
+        allowShell =
+          Settings.getBool(
+            p,
+            Settings.KEY_ALLOW_SHELL,
+            Settings.DEF_ALLOW_SHELL,
+          ),
+      )
+  }
+
+  private fun loadAutoSend() {
+    val p = remote() ?: return
+    autoSend =
+      AutoSendSettings(
+        enabled = p.getBoolean(AutoSend.KEY_ENABLED, false),
+        allowGroups = p.getBoolean(AutoSend.KEY_GROUPS, false),
+        broadcastEnabled = p.getBoolean(AutoSend.KEY_BROADCAST_ENABLED, false),
+        token = p.getString(AutoSend.KEY_TOKEN, "") ?: "",
+        jids = p.getString(AutoSend.KEY_JIDS, "") ?: "",
+        broadcastHandlers = p.getString(AutoSend.KEY_BROADCAST_HANDLERS, "") ?: "",
+        maxLen =
+          Settings.getInt(
+            p,
+            AutoSend.KEY_MAX_LEN,
+            AutoSend.DEF_MAX_LEN,
+            100,
+            8192,
+          ),
+      )
+  }
+
+  private fun loadFeatures() {
+    val p = remote() ?: return
+    val disc = p.getString(Features.KEY_DISCOVERED, "") ?: ""
+    val on =
+      p.getString(Features.KEY_ENABLED, Features.DEF_ENABLED)
+        ?: Features.DEF_ENABLED
+    features =
+      Features
+        .parseDiscovered(disc)
+        .values
+        .map { FeatureEntry(it.name, it.index, it.persists) }
+        .sortedBy { it.index }
+    enabledFeatures = Features.parseNames(on)
+    featuresDefault = p.getBoolean(Features.KEY_DEFAULT, false)
+  }
+
+  private fun loadSessions() {
+    val s = service ?: return
+    val remote = s.getRemotePreferences(GROUP)
+    Thread({
+      val res = Bridge.sessions(context.applicationContext, remote)
+      val json = res.getString(Bridge.EXTRA_JSON) ?: return@Thread
+      try {
+        val arr = JSONArray(json)
+        val list =
+          buildList {
+            for (i in 0 until arr.length()) {
+              val o = arr.getJSONObject(i)
+              val id = o.optString("session_id")
+              if (id.isEmpty()) continue
+              val name = o.optString("profile_name")
+              add(Session(id, "$name ($id)"))
+            }
+          }
+        main.post {
+          sessions = list
+          selectedSession = remote.getString(Bridge.KEY_SESSION, "") ?: ""
+        }
+      } catch (_: Exception) {
+      }
+    }, "wap-sessions").start()
+  }
+
+  private fun loadPermissions() {
+    val s = service ?: return
+    val remote = s.getRemotePreferences(GROUP)
+    val allowed = Features.parseNames(remote.getString(Bridge.KEY_ALLOWED, ""))
+    Thread({
+      val pm = context.packageManager
+      val list =
+        try {
+          pm
+            .getInstalledPackages(0)
+            .mapNotNull { info ->
+              val pkg = info.packageName
+              if (pkg == context.packageName) return@mapNotNull null
+              val ai = info.applicationInfo
+              val system =
+                ai != null && (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+              if (system && pkg !in allowed) return@mapNotNull null
+              AppEntry(pkg, appLabel(pm, info), pkg in allowed)
+            }.sortedWith(
+              compareByDescending<AppEntry> { it.allowed }
+                .thenBy { it.label.lowercase(Locale.getDefault()) },
+            )
+        } catch (_: Throwable) {
+          emptyList()
+        }
+      main.post {
+        apps = list
+        allowedPackages = allowed
+      }
+    }, "wap-apps").start()
+  }
+
+  private fun appLabel(pm: PackageManager, info: PackageInfo): String {
+    val ai = info.applicationInfo ?: return info.packageName
+    return try {
+      pm.getApplicationLabel(ai).toString()
+    } catch (_: Throwable) {
+      info.packageName
+    }
+  }
+
+  private fun writeBool(key: String, value: Boolean) {
+    remote()?.edit()?.putBoolean(key, value)?.apply()
+  }
+
+  private fun writeInt(key: String, value: Int) {
+    remote()?.edit()?.putInt(key, value)?.apply()
+  }
+
+  private fun writeString(key: String, value: String) {
+    remote()?.edit()?.putString(key, value)?.apply()
+  }
+
+  fun setHookEnabled(v: Boolean) {
+    writeBool("enabled", v)
+    settings = settings.copy(hookEnabled = v)
+  }
+
+  fun setSmali(v: String) {
+    writeString("smali", v)
+    settings = settings.copy(smali = v)
+  }
+
+  fun setLogMax(v: Int) {
+    writeInt(Settings.KEY_LOG_MAX, v)
+    settings = settings.copy(logMax = v)
+  }
+
+  fun setLogChars(v: Int) {
+    writeInt(Settings.KEY_LOG_CHARS, v)
+    settings = settings.copy(logChars = v)
+  }
+
+  fun setBridgeTtl(v: Int) {
+    writeInt(Bridge.KEY_TTL, v)
+    settings = settings.copy(bridgeTtl = v)
+  }
+
+  fun setBridgeRate(v: Int) {
+    writeInt(Settings.KEY_BRIDGE_RATE, v)
+    settings = settings.copy(bridgeRate = v)
+  }
+
+  fun setContactLimit(v: Int) {
+    writeInt(Settings.KEY_CONTACT_LIMIT, v)
+    settings = settings.copy(contactLimit = v)
+  }
+
+  fun setReadLimit(v: Int) {
+    writeInt(Settings.KEY_READ_LIMIT, v)
+    settings = settings.copy(readLimit = v)
+  }
+
+  fun setCacheMinutes(v: Int) {
+    writeInt(Settings.KEY_CACHE_MINUTES, v)
+    settings = settings.copy(cacheMinutes = v)
+  }
+
+  fun setQueryTimeout(v: Int) {
+    writeInt(Settings.KEY_QUERY_TIMEOUT, v)
+    settings = settings.copy(queryTimeout = v)
+  }
+
+  fun setReadyTtl(v: Int) {
+    writeInt(Settings.KEY_READY_TTL, v)
+    settings = settings.copy(readyTtl = v)
+  }
+
+  fun setWarmup(v: Int) {
+    writeInt(Settings.KEY_WARMUP, v)
+    settings = settings.copy(warmup = v)
+  }
+
+  fun setAllowShell(v: Boolean) {
+    writeBool(Settings.KEY_ALLOW_SHELL, v)
+    settings = settings.copy(allowShell = v)
+  }
+
+  fun updateDynamicColors(v: Boolean) {
+    dynamicColors = v
+    uiPrefs.edit().putBoolean("dynamic", v).apply()
+  }
+
+  fun updateThemeMode(mode: ThemeMode) {
+    themeMode = mode
+    uiPrefs.edit().putString("theme_mode", mode.key).apply()
+  }
+
+  fun setAutoSendEnabled(v: Boolean) {
+    writeBool(AutoSend.KEY_ENABLED, v)
+    autoSend = autoSend.copy(enabled = v)
+  }
+
+  fun setAllowGroups(v: Boolean) {
+    writeBool(AutoSend.KEY_GROUPS, v)
+    autoSend = autoSend.copy(allowGroups = v)
+  }
+
+  fun setBroadcastEnabled(v: Boolean) {
+    writeBool(AutoSend.KEY_BROADCAST_ENABLED, v)
+    autoSend = autoSend.copy(broadcastEnabled = v)
+  }
+
+  fun setToken(v: String) {
+    writeString(AutoSend.KEY_TOKEN, v)
+    autoSend = autoSend.copy(token = v)
+  }
+
+  fun setJids(v: String) {
+    writeString(AutoSend.KEY_JIDS, v)
+    autoSend = autoSend.copy(jids = v)
+  }
+
+  fun setBroadcastHandlers(v: String) {
+    writeString(AutoSend.KEY_BROADCAST_HANDLERS, v)
+    autoSend = autoSend.copy(broadcastHandlers = v)
+  }
+
+  fun setMaxLen(v: Int) {
+    writeInt(AutoSend.KEY_MAX_LEN, v)
+    autoSend = autoSend.copy(maxLen = v)
+  }
+
+  fun setSession(id: String) {
+    writeString(Bridge.KEY_SESSION, id)
+    selectedSession = id
+  }
+
+  fun updateFeaturesDefault(v: Boolean) {
+    writeBool(Features.KEY_DEFAULT, v)
+    featuresDefault = v
+  }
+
+  fun setFeatureEnabled(name: String, on: Boolean) {
+    val next = enabledFeatures.toMutableSet()
+    if (on) next.add(name) else next.remove(name)
+    enabledFeatures = next
+    writeString(Features.KEY_ENABLED, Features.encodeNames(next))
+  }
+
+  fun setAllFeatures(on: Boolean) {
+    val next = if (on) features.map { it.name }.toSet() else emptySet<String>()
+    enabledFeatures = next
+    writeString(Features.KEY_ENABLED, Features.encodeNames(next))
+  }
+
+  fun setAppAllowed(pkg: String, allowed: Boolean) {
+    val next = allowedPackages.toMutableSet()
+    if (allowed) next.add(pkg) else next.remove(pkg)
+    allowedPackages = next
+    writeString(Bridge.KEY_ALLOWED, Features.encodeNames(next))
+    apps =
+      apps.map {
+        if (it.packageName == pkg) it.copy(allowed = allowed) else it
+      }
+  }
+
+  fun generateToken() {
+    val bytes = ByteArray(24)
+    SecureRandom().nextBytes(bytes)
+    setToken(bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) })
+  }
+
+  fun testSend() {
+    val jid = firstJid()
+    if (jid == null) {
+      notify("Add a JID first")
+      return
+    }
+    val i =
+      Intent(AutoSend.ACTION_SEND).apply {
+        component = ComponentName(WHATSAPP, VOICE_ACTIVITY)
+        setPackage(WHATSAPP)
+        type = "text/plain"
+        putExtra(AutoSend.EXTRA_JID, jid)
+        putExtra(Intent.EXTRA_TEXT, "WAP auto-send test")
+        putExtra(AutoSend.EXTRA_TOKEN, autoSend.token.trim())
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    try {
+      context.startActivity(i)
+    } catch (_: Exception) {
+      notify("WhatsApp not installed")
+    }
+  }
+
+  private fun firstJid(): String? {
+    for (part in autoSend.jids.split(Regex("[,\\n]"))) {
+      val t = part.trim()
+      if (t.isNotEmpty()) return t
+    }
+    return null
+  }
+
+  fun parseAndApply(raw: String): String? {
+    val m = SMALI.matcher(raw.trim())
+    if (!m.matches()) return "Couldn't parse smali"
+    val clsName = m.group(1)!!.replace('/', '.')
+    val methodName = m.group(2)!!
+    val params = splitParams(m.group(3)!!)
+    val pclsName =
+      if (params.size == 1) {
+        val p = params[0]
+        if (p.length > 2 && p.startsWith("L") && p.endsWith(";")) {
+          p.substring(1, p.length - 1).replace('/', '.')
+        } else {
+          null
+        }
+      } else {
+        null
+      }
+    if (pclsName == null) return "Needs exactly one object parameter"
+    val s = service ?: return "Module inactive, not saved"
+    s
+      .getRemotePreferences(GROUP)
+      .edit()
+      .putString("class", clsName)
+      .putString("pclass", pclsName)
+      .putString("method", methodName)
+      .putString("smali", raw.trim())
+      .apply()
+    settings = settings.copy(smali = raw.trim())
+    return null
+  }
+
+  private fun splitParams(params: String): List<String> {
+    val types = mutableListOf<String>()
+    var i = 0
+    while (i < params.length) {
+      val start = i
+      while (i < params.length && params[i] == '[') i++
+      if (i >= params.length) break
+      val c = params[i]
+      if (c == 'L') {
+        val end = params.indexOf(';', i)
+        if (end < 0) break
+        types.add(params.substring(start, end + 1))
+        i = end + 1
+      } else {
+        types.add(params.substring(start, i + 1))
+        i++
+      }
+    }
+    return types
+  }
+
+  fun searchSmali(onResult: (DexSearch) -> Unit) {
+    notify("Searching WhatsApp...")
+    Thread({
+      try {
+        val ai = context.packageManager.getApplicationInfo(WHATSAPP, 0)
+        val paths = mutableListOf<String>()
+        ai.sourceDir?.let { paths.add(it) }
+        ai.splitSourceDirs?.let { paths.addAll(it.toList()) }
+        val result = Dex.find(paths)
+        val ref = result.ref
+        val out =
+          if (ref == null) {
+            val sb = StringBuilder("Not working: ").append(result.error)
+            if (result.candidates.isNotEmpty()) {
+              sb.append(" | candidates:")
+              result.candidates.forEach { sb.append(' ').append(it.smali()) }
+            }
+            sb.append(" | apks: ").append(result.paths)
+            DexSearch.Failed(sb.toString())
+          } else {
+            DexSearch.Found(ref.smali())
+          }
+        main.post { onResult(out) }
+      } catch (t: Throwable) {
+        main.post {
+          onResult(
+            DexSearch.Failed(
+              "Not working: ${t.javaClass.simpleName}: ${t.message}",
+            ),
+          )
+        }
+      }
+    }, "wap-search").start()
+  }
+
+  fun openLsposed() {
+    addLog("Opening LSPosed, needs root", 0)
+    Thread({
+      val action =
+        if (Build.VERSION.SDK_INT >= 29) {
+          "android.telephony.action.SECRET_CODE"
+        } else {
+          "android.provider.Telephony.SECRET_CODE"
+        }
+      val cmd =
+        "am broadcast -a $action -d android_secret_code://$LSPOSED_CODE android"
+      try {
+        val proc =
+          ProcessBuilder("su", "-c", cmd)
+            .redirectErrorStream(true)
+            .start()
+        if (!proc.waitFor(15, TimeUnit.SECONDS)) {
+          proc.destroy()
+          main.post { addLog("Not working: su timed out", 2) }
+          return@Thread
+        }
+        val code = proc.exitValue()
+        main.post {
+          addLog(
+            if (code == 0) {
+              "LSPosed broadcast sent"
+            } else {
+              "Not working: su exited with $code"
+            },
+            if (code == 0) 1 else 2,
+          )
+        }
+      } catch (_: Exception) {
+        main.post {
+          addLog(
+            "Not working: no root, open LSPosed from the dialer code",
+            2,
+          )
+        }
+      }
+    }, "wap-lsposed").start()
+  }
+
+  fun forceStopWhatsApp() {
+    Thread({
+      val stopped =
+        try {
+          val p =
+            ProcessBuilder("su", "-c", "am force-stop $WHATSAPP")
+              .redirectErrorStream(true)
+              .start()
+          if (p.waitFor(5, TimeUnit.SECONDS)) {
+            p.exitValue() == 0
+          } else {
+            p.destroy()
+            false
+          }
+        } catch (_: Throwable) {
+          false
+        }
+      main.post {
+        notify(
+          if (stopped) {
+            "WhatsApp force-stopped"
+          } else {
+            "Couldn't force-stop WhatsApp"
+          },
+        )
+      }
+    }, "wap-force-stop").start()
+  }
+
+  fun openAppInfo() {
+    val i =
+      Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:$WHATSAPP"),
+      )
+    try {
+      context.startActivity(i)
+    } catch (_: Exception) {
+      notify("Couldn't open app info")
+    }
+  }
+
+  fun openWhatsApp() {
+    val i = context.packageManager.getLaunchIntentForPackage(WHATSAPP)
+    if (i == null) {
+      notify("WhatsApp not installed")
+      return
+    }
+    try {
+      context.startActivity(i)
+    } catch (_: Exception) {
+      notify("WhatsApp not installed")
+    }
+  }
+
+  private fun checkRoot() {
+    Thread({
+      val root =
+        try {
+          val p =
+            ProcessBuilder("su", "-c", "id")
+              .redirectErrorStream(true)
+              .start()
+          if (p.waitFor(5, TimeUnit.SECONDS)) {
+            p.exitValue() == 0
+          } else {
+            p.destroy()
+            false
+          }
+        } catch (_: Throwable) {
+          false
+        }
+      main.post { rootAvailable = root }
+    }, "wap-root").start()
+  }
+
+  private fun mergeFeatures(incoming: String?) {
+    val s = service
+    if (incoming == null || s == null) {
+      addLog(
+        "Not working: features reported but module inactive, not saved",
+        2,
+      )
+      return
+    }
+    val p = s.getRemotePreferences(GROUP)
+    val known =
+      Features.parseDiscovered(
+        p.getString(Features.KEY_DISCOVERED, ""),
+      )
+    val on =
+      Features
+        .parseNames(
+          p.getString(Features.KEY_ENABLED, Features.DEF_ENABLED),
+        ).toMutableSet()
+    val byDefault = p.getBoolean(Features.KEY_DEFAULT, false)
+
+    var added = 0
+    for (e in Features.parseDiscovered(incoming).values) {
+      if (!known.containsKey(e.name)) {
+        added++
+        if (byDefault) on.add(e.name)
+      }
+      known[e.name] = e
+    }
+
+    p
+      .edit()
+      .putString(Features.KEY_DISCOVERED, Features.encodeDiscovered(known.values))
+      .putString(Features.KEY_ENABLED, Features.encodeNames(on))
+      .apply()
+    addLog("features: ${known.size} discovered, $added new", 1)
+    loadFeatures()
+  }
+}

@@ -10,7 +10,7 @@ build:
   variant: release
 
 tasks:
-  fmt: clangFormat
+  fmt: format
 
 gradle:
   use-wrapper: false

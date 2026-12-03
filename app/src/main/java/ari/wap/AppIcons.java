@@ -52,8 +52,99 @@ final class AppIcons {
     return pathDrawable (ctx, path, color);
   }
 
+  // house, used by the home tab
+  static Drawable home (Context ctx, int color) {
+    Path path = new Path ();
+    path.moveTo (10f, 20f);
+    path.lineTo (10f, 14f);
+    path.lineTo (14f, 14f);
+    path.lineTo (14f, 20f);
+    path.lineTo (19f, 20f);
+    path.lineTo (19f, 12f);
+    path.lineTo (22f, 12f);
+    path.lineTo (12f, 3f);
+    path.lineTo (2f, 12f);
+    path.lineTo (5f, 12f);
+    path.lineTo (5f, 20f);
+    path.close ();
+    return pathDrawable (ctx, path, color);
+  }
+
   // settings gear drawn from a 24dp path, with a bored center hole
   static Drawable gear (Context ctx, int color) {
+    Path path = gearPath ();
+    path.addCircle (12f, 12f, 3.6f, Path.Direction.CCW);
+    return pathDrawable (ctx, path, color);
+  }
+
+  // the same gear with an f cut out of the center
+  static Drawable features (Context ctx, int color) {
+    Path path = gearPath ();
+    Path f = new Path ();
+    f.addRect (11f, 7f, 13f, 17f, Path.Direction.CW);
+    f.addRect (9f, 7f, 15f, 9f, Path.Direction.CW);
+    f.addRect (10f, 11f, 14f, 13f, Path.Direction.CW);
+    path.addPath (f);
+    return pathDrawable (ctx, path, color);
+  }
+
+  // three nodes with arrows from the middle node to the other two
+  static Drawable share (Context ctx, int color) {
+    final int size = dp (ctx, 24);
+    Paint fill = new Paint (Paint.ANTI_ALIAS_FLAG);
+    fill.setColor (color);
+    fill.setStyle (Paint.Style.FILL);
+    Paint stroke = new Paint (Paint.ANTI_ALIAS_FLAG);
+    stroke.setColor (color);
+    stroke.setStyle (Paint.Style.STROKE);
+    stroke.setStrokeWidth (1.6f);
+    stroke.setStrokeCap (Paint.Cap.ROUND);
+    return new Drawable () {
+      @Override
+      public void draw (Canvas c) {
+        Rect b = getBounds ();
+        float scale = Math.min (b.width (), b.height ()) / 24f;
+        c.save ();
+        c.translate (b.left, b.top);
+        c.scale (scale, scale);
+        c.drawCircle (6f, 12f, 2f, fill);
+        c.drawCircle (18f, 6f, 2f, fill);
+        c.drawCircle (18f, 18f, 2f, fill);
+        arrow (c, fill, stroke, 6f, 12f, 18f, 6f);
+        arrow (c, fill, stroke, 6f, 12f, 18f, 18f);
+        c.restore ();
+      }
+
+      @Override
+      public int getIntrinsicWidth () {
+        return size;
+      }
+
+      @Override
+      public int getIntrinsicHeight () {
+        return size;
+      }
+
+      @Override
+      public void setAlpha (int a) {
+        fill.setAlpha (a);
+        stroke.setAlpha (a);
+      }
+
+      @Override
+      public void setColorFilter (ColorFilter cf) {
+        fill.setColorFilter (cf);
+        stroke.setColorFilter (cf);
+      }
+
+      @Override
+      public int getOpacity () {
+        return PixelFormat.TRANSLUCENT;
+      }
+    };
+  }
+
+  private static Path gearPath () {
     Path path = new Path ();
     path.setFillType (Path.FillType.EVEN_ODD);
     path.moveTo (19.14f, 12.94f);
@@ -96,8 +187,34 @@ final class AppIcons {
     path.cubicTo (21.39f, 14.92f, 21.34f, 14.66f, 21.16f, 14.52f);
     path.lineTo (19.14f, 12.94f);
     path.close ();
-    path.addCircle (12f, 12f, 3.6f, Path.Direction.CCW);
-    return pathDrawable (ctx, path, color);
+    return path;
+  }
+
+  private static void arrow (
+    Canvas c, Paint fill, Paint stroke, float ax, float ay, float bx, float by
+  ) {
+    float dx = bx - ax;
+    float dy = by - ay;
+    float len = (float) Math.hypot (dx, dy);
+    if (len == 0)
+      return;
+    float ux = dx / len;
+    float uy = dy / len;
+    float tipX = bx - ux * 2.2f;
+    float tipY = by - uy * 2.2f;
+    float baseX = tipX - ux * 3.0f;
+    float baseY = tipY - uy * 3.0f;
+    float startX = ax + ux * 2.0f;
+    float startY = ay + uy * 2.0f;
+    c.drawLine (startX, startY, baseX, baseY, stroke);
+    float px = -uy * 1.6f;
+    float py = ux * 1.6f;
+    Path head = new Path ();
+    head.moveTo (tipX, tipY);
+    head.lineTo (baseX + px, baseY + py);
+    head.lineTo (baseX - px, baseY - py);
+    head.close ();
+    c.drawPath (head, fill);
   }
 
   // a 24-unit path scaled into whatever bounds the ImageView gives it

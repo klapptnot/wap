@@ -22,18 +22,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".FeaturesActivity"
-            android:configChanges="uiMode"
-            android:exported="false" />
-        <activity android:name=".SettingsActivity"
-            android:configChanges="uiMode"
-            android:exported="false" />
-        <activity android:name=".AutoSendActivity"
-            android:configChanges="uiMode"
-            android:exported="false" />
-        <activity android:name=".PermissionsActivity"
-            android:configChanges="uiMode"
-            android:exported="false" />
 
         <provider
             android:name=".BridgeProvider"

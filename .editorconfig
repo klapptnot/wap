@@ -1,0 +1,27 @@
+root = true
+
+[*.{kt,kts}]
+indent_style = space
+indent_size = 2
+continuation_indent_size = 2
+max_line_length = 86
+ktlint_code_style = ktlint_official
+ktlint_experimental = disabled
+
+# Only go multiline when the signature exceeds max_line_length
+ktlint_function_signature_rule_force_multiline_when_parameter_count_greater_or_equal_than = unset
+ktlint_class_signature_rule_force_multiline_when_parameter_count_greater_or_equal_than = unset
+ktlint_standard_parameter-list-wrapping = disabled
+
+# Ktlint enforces trailing commas on calls and multiline declarations
+# the ij_* keys still drive IntelliJ's own formatter.
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+ktlint_standard_trailing-comma-on-declaration-site = disabled
+
+# Plain lexicographic import order; the IntelliJ default
+# ("*,java.**,javax.**,kotlin.**,^") moves java/kotlin to trailing groups
+ij_kotlin_imports_layout = *
+
+# Compose functions are PascalCase
+ktlint_function_naming_ignore_when_annotated_with = Composable

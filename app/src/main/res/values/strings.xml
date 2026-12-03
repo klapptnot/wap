@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">WAP</string>
-    <string name="xposed_description">WhatsApp Plus features unlocked</string>
+    <string name="xposed_description">WhatsApp messages bridge, and unlock plus features</string>
 </resources>
