@@ -111,25 +111,6 @@ fun ApiReferenceScreen() {
           " --extra session:s:1003",
       )
     }
-    item {
-      CodeCard(
-        "Use WhatsApp's own activity",
-        "am start -n " +
-          "com.whatsapp/" +
-          "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity" +
-          " -p com.whatsapp" +
-          " -a com.google.android.voicesearch.SEND_MESSAGE_TO_CONTACTS" +
-          " -t text/plain" +
-          " -f 0x10000000" +
-          " --es " +
-          "com.google.android.voicesearch.extra.RECIPIENT_CONTACT_CHAT_ID " +
-          "'JID'" +
-          " --es com.google.android.voicesearch.extra.RECIPIENT_CONTACT_NAME " +
-          "'Ari'" +
-          " --es android.intent.extra.TEXT 'Hello'" +
-          " --es ari.wap.AUTOSEND_TOKEN 'YOUR_MASTER_TOKEN'",
-      )
-    }
 
     item { SectionTitle("Filters for contact query") }
     item {
@@ -147,7 +128,19 @@ fun ApiReferenceScreen() {
 
     item { SectionTitle("Options for send") }
     item {
-      DocCard("token", "Bridge token returned by query_contacts")
+      DocCard("token", "Bridge token returned by query_contacts (preferred)")
+    }
+    item {
+      DocCard(
+        "jid",
+        "Raw JID, when no token. Example: --extra jid:s:123@s.whatsapp.net",
+      )
+    }
+    item {
+      DocCard(
+        "phone",
+        "Phone number, when no token or jid. Example: --extra phone:s:+15551234567",
+      )
     }
     item {
       DocCard(
@@ -177,6 +170,13 @@ fun ApiReferenceScreen() {
       DocCard(
         "view_once",
         "true to send an image as view-once. Example: --extra view_once:b:true",
+      )
+    }
+    item {
+      DocCard(
+        "direct send",
+        "Text and attachments send directly; images arrive as images and " +
+          "other media as documents, with the caption carried",
       )
     }
 
@@ -286,52 +286,6 @@ fun ApiReferenceScreen() {
       )
     }
     item { DocCard("token", "The token can be passed to send to reply") }
-
-    item { SectionTitle("Options for send with an attachment") }
-    item { DocCard("attachment", "Content URI for the media") }
-    item { DocCard("mime", "Media MIME type, e.g. image/jpeg") }
-    item { DocCard("reply_to", "Message id to quote") }
-    item { DocCard("view_once", "true sends an image as view-once") }
-    item {
-      DocCard(
-        "direct send",
-        "Attachments always send directly; images arrive as images and " +
-          "other media as documents, with the caption carried",
-      )
-    }
-
-    item { SectionTitle("Options for the direct activity") }
-    item {
-      DocCard(
-        "-n",
-        "com.whatsapp/" +
-          "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity",
-      )
-    }
-    item {
-      DocCard(
-        "-p",
-        "com.whatsapp (must match the component; not the Google app package)",
-      )
-    }
-    item {
-      DocCard("-a", "com.google.android.voicesearch.SEND_MESSAGE_TO_CONTACTS")
-    }
-    item { DocCard("-t", "text/plain") }
-    item { DocCard("RECIPIENT_CONTACT_CHAT_ID", "Target JID") }
-    item {
-      DocCard(
-        "RECIPIENT_CONTACT_NAME",
-        "Display name for the contact",
-      )
-    }
-    item { DocCard("android.intent.extra.TEXT", "Message text") }
-    item {
-      DocCard(
-        "ari.wap.AUTOSEND_TOKEN",
-        "Must match the token on this screen; the literal MASTER is denied",
-      )
-    }
 
     item { SectionTitle("Security") }
     item {

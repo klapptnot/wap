@@ -3,13 +3,10 @@ package ari.wap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -23,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 @Composable
@@ -39,25 +35,9 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
       ),
     verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
-    item { SectionTitle("Auto-send") }
+    item { SectionTitle("Send") }
     item {
       RowGroup {
-        row { shape ->
-          SwitchCard(
-            "Enable auto-send",
-            "Bypass verification for whitelisted sends",
-            controller.autoSend.enabled,
-            shape = shape,
-          ) { controller.setAutoSendEnabled(it) }
-        }
-        row { shape ->
-          SwitchCard(
-            "Allow groups",
-            "Permit @g.us JIDs in the whitelist",
-            controller.autoSend.allowGroups,
-            shape = shape,
-          ) { controller.setAllowGroups(it) }
-        }
         row { shape ->
           SliderCard(
             "Max text length",
@@ -70,15 +50,15 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
         }
         row { shape ->
           FieldCard(
-            "Whitelist",
-            "JIDs allowed to auto-send, one per line",
+            "Test JID",
+            "JID used by the Test send button",
             shape,
           ) {
             TextFieldRow(
               "",
               controller.autoSend.jids,
               { controller.setJids(it) },
-              placeholder = "One per line",
+              placeholder = "JID",
               singleLine = false,
               minLines = 4,
             )
@@ -122,27 +102,6 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
       RowGroup {
         row { shape ->
           FieldCard(
-            "Master token",
-            "Shared secret the bridge uses to talk to the hook. Generate one if it is empty",
-            shape,
-          ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              TextFieldRow(
-                "",
-                controller.autoSend.token,
-                { controller.setToken(it) },
-                placeholder = "Empty",
-                modifier = Modifier.weight(1f),
-              )
-              Spacer(Modifier.width(Dimens.InlineSpacing))
-              OutlinedButton(onClick = { controller.generateToken() }) {
-                Text("Generate")
-              }
-            }
-          }
-        }
-        row { shape ->
-          FieldCard(
             "WhatsApp account",
             "Choose which account the API uses",
             shape,
@@ -158,6 +117,21 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
               ". Tokens are short-lived and resolve to a JID.",
             shape,
           )
+        }
+        row { shape ->
+          InfoCard(
+            "Background launch",
+            "Grant Display over other apps so WAP can start WhatsApp from the background",
+            shape,
+          )
+        }
+        row { shape ->
+          ButtonsCard(shape) {
+            OutlinedButton(
+              onClick = { controller.requestOverlayPermission() },
+              modifier = Modifier.weight(1f),
+            ) { Text("Allow background launch") }
+          }
         }
       }
     }

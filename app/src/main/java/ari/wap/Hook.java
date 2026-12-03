@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -44,6 +45,14 @@ public class Hook extends XposedModule {
       return;
     appClassLoader = param.getDefaultClassLoader ();
 
+    try {
+      ApplicationInfo ai = getModuleApplicationInfo ();
+      if (ai != null)
+        AutoSend.setWapUid (ai.uid);
+    } catch (Throwable ignored) {
+      // AutoSend falls back to PackageManager
+    }
+
     SharedPreferences prefs = getRemotePreferences ("config");
     if (!prefs.getBoolean ("enabled", true)) {
       report ("hook: disabled in config", 0);
@@ -52,7 +61,6 @@ public class Hook extends XposedModule {
 
     ClassLoader classLoader = param.getDefaultClassLoader ();
     hookFeatures (classLoader, prefs);
-    hookAutoSend (classLoader);
     hookMessageInserts (classLoader);
     registerBridgeReceiver ();
   }
@@ -133,74 +141,6 @@ public class Hook extends XposedModule {
     }
   }
 
-  // forces the Assistant verification flag only for whitelisted text sends
-  private void hookAutoSend (ClassLoader classLoader) {
-    try {
-      Class<?> svc = Class.forName (
-        "com.whatsapp.voicemessaging.productinfra.VoiceMessagingService",
-        false,
-        classLoader
-      );
-      Method perform = null;
-      for (Method m : svc.getDeclaredMethods ()) {
-        if (!m.getName ().equals ("performAction"))
-          continue;
-        Class<?>[] p = m.getParameterTypes ();
-        if (p.length == 3 && p[0] == Intent.class && p[1] == boolean.class
-            && p[2] == Bundle.class) {
-          perform = m;
-          break;
-        }
-      }
-      if (perform == null) {
-        report ("autosend: performAction not found", 2);
-        return;
-      }
-
-      hook (perform).intercept (chain -> {
-        Intent intent = (Intent) chain.getArg (0);
-        boolean verified = (Boolean) chain.getArg (1);
-        Bundle bundle = (Bundle) chain.getArg (2);
-        if (intent != null) {
-          Bundle extras = intent.getExtras ();
-          report (
-            "autosend: performAction " + intent.getAction ()
-              + " extras=" + (extras == null ? "none" : extras.keySet ()),
-            0
-          );
-        }
-        if (!verified) {
-          // read on each call so UI changes apply without a WhatsApp restart
-          SharedPreferences p = getRemotePreferences ("config");
-          if (AutoSend.allowsBridge (intent, p)) {
-            report (
-              "autosend: bridge verified for " + AutoSend.jid (intent), 1
-            );
-            return chain.proceed (new Object[] {intent, true, bundle});
-          }
-          if (AutoSend.allows (intent, p)) {
-            report (
-              "autosend: forced verified for " + AutoSend.jid (intent), 1
-            );
-            return chain.proceed (new Object[] {intent, true, bundle});
-          }
-          if (intent != null
-              && AutoSend.ACTION_SEND.equals (intent.getAction ())) {
-            report ("autosend: denied " + AutoSend.jid (intent), 0);
-          }
-        }
-        return chain.proceed ();
-      });
-      report (
-        "autosend: hooked " + perform.getDeclaringClass ().getName () + "."
-          + perform.getName (),
-        1
-      );
-    } catch (Throwable t) {
-      report ("autosend: hook failed, " + t.getClass ().getSimpleName (), 2);
-    }
-  }
-
   // every message insert goes through requery's SQLiteDatabase; hook it and
   // fan out incoming messages to the configured broadcast handlers
   private void hookMessageInserts (ClassLoader cl) {
@@ -211,14 +151,12 @@ public class Hook extends XposedModule {
       for (Method m : db.getDeclaredMethods ()) {
         String name = m.getName ();
         Class<?>[] p = m.getParameterTypes ();
-        if (name.equals ("insertOrThrow") && p.length == 3
+        // insert() and insertOrThrow() both call insertWithOnConflict(), so
+        // hooking the lower-level method avoids scheduling the same message
+        // twice
+        if (name.equals ("insertWithOnConflict") && p.length == 4
             && p[0] == String.class && p[1] == String.class
-            && p[2] == ContentValues.class) {
-          hookInsert (m);
-          hooked++;
-        } else if (name.equals ("insertWithOnConflict") && p.length == 4
-                   && p[0] == String.class && p[1] == String.class
-                   && p[2] == ContentValues.class && p[3] == int.class) {
+            && p[2] == ContentValues.class && p[3] == int.class) {
           hookInsert (m);
           hooked++;
         }
@@ -305,6 +243,17 @@ public class Hook extends XposedModule {
     BroadcastReceiver receiver = new BroadcastReceiver () {
       @Override
       public void onReceive (Context context, Intent intent) {
+        SharedPreferences p = getRemotePreferences ("config");
+        int uid = sentFromUid (this);
+        String pkg = sentFromPackage (this);
+        if (!AutoSend.allowsCaller (context, uid, pkg, p)) {
+          report (
+            "bridge: caller denied " + intent.getAction () + " uid=" + uid
+              + " pkg=" + pkg,
+            0
+          );
+          return;
+        }
         if (Bridge.ACTION_READ_MESSAGES.equals (intent.getAction ())) {
           handleBridgeRead (intent);
         } else if (Bridge.ACTION_MEDIA.equals (intent.getAction ())) {
@@ -332,13 +281,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeQuery (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: query denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -374,13 +316,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeRead (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: read denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -420,13 +355,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeMedia (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: media denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -459,13 +387,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeReact (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: react denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -500,13 +421,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeSendMedia (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: send media denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -561,16 +475,9 @@ public class Hook extends XposedModule {
     }, "wap-send-media").start ();
   }
 
-  // opens the conversation with the quote pre-filled, then auto-sends the text
+  // sends text through the app's own text sender, with an optional quote
   private void handleBridgeSendText (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: send text denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -578,9 +485,8 @@ public class Hook extends XposedModule {
     String text = intent.getStringExtra (Bridge.EXTRA_TEXT);
     String replyTo = intent.getStringExtra (Bridge.EXTRA_REPLY_TO);
     Bundle out = new Bundle ();
-    if (jid == null || jid.isEmpty () || text == null || text.isEmpty ()
-        || replyTo == null || replyTo.isEmpty ()) {
-      out.putString (Bridge.EXTRA_ERROR, "missing jid, text or reply_to");
+    if (jid == null || jid.isEmpty () || text == null || text.isEmpty ()) {
+      out.putString (Bridge.EXTRA_ERROR, "missing jid or text");
       result.send (1, out);
       return;
     }
@@ -613,13 +519,6 @@ public class Hook extends XposedModule {
 
   private void handleBridgeSessions (Intent intent) {
     SharedPreferences p = getRemotePreferences ("config");
-    String expected = p.getString (AutoSend.KEY_TOKEN, "");
-    String token = intent.getStringExtra (Bridge.EXTRA_TOKEN);
-    if (expected == null || expected.isEmpty ()
-        || !AutoSend.constantTimeEquals (token, expected)) {
-      report ("bridge: sessions denied", 0);
-      return;
-    }
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
@@ -641,6 +540,32 @@ public class Hook extends XposedModule {
         );
       }
     }, "wap-sessions").start ();
+  }
+
+  // the sender of a broadcast; getSentFromUid is public on API 34+ and is the
+  // only reliable sender identity available to a receiver
+  private static int sentFromUid (BroadcastReceiver receiver) {
+    try {
+      Method m = BroadcastReceiver.class.getMethod ("getSentFromUid");
+      Object v = m.invoke (receiver);
+      if (v instanceof Integer)
+        return (Integer) v;
+    } catch (Throwable ignored) {
+      // not available before API 34
+    }
+    return -1;
+  }
+
+  private static String sentFromPackage (BroadcastReceiver receiver) {
+    try {
+      Method m = BroadcastReceiver.class.getMethod ("getSentFromPackage");
+      Object v = m.invoke (receiver);
+      if (v instanceof String)
+        return (String) v;
+    } catch (Throwable ignored) {
+      // not available before API 34
+    }
+    return null;
   }
 
   private static ResultReceiver resultReceiver (Intent intent) {

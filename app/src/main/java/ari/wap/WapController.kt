@@ -1,7 +1,6 @@
 package ari.wap
 
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,7 +17,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.libxposed.service.XposedService
-import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,10 +45,7 @@ data class WapSettings(
 )
 
 data class AutoSendSettings(
-  val enabled: Boolean = false,
-  val allowGroups: Boolean = false,
   val broadcastEnabled: Boolean = false,
-  val token: String = "",
   val jids: String = "",
   val broadcastHandlers: String = "",
   val maxLen: Int = AutoSend.DEF_MAX_LEN,
@@ -84,8 +79,6 @@ class WapController(private val context: Context,) {
     private val SMALI =
       Pattern.compile("^L([^;\\s]+);->([^\\s(]+)\\(([^)]*)\\)(\\S+)$")
     private const val WHATSAPP = "com.whatsapp"
-    private const val VOICE_ACTIVITY =
-      "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity"
     private const val LSPOSED_CODE = "5776733"
   }
 
@@ -313,12 +306,13 @@ class WapController(private val context: Context,) {
 
   private fun loadAutoSend() {
     val p = remote() ?: return
+    // the master token was removed; drop any value left by an older build
+    if (p.contains("autosend_token")) {
+      p.edit().remove("autosend_token").apply()
+    }
     autoSend =
       AutoSendSettings(
-        enabled = p.getBoolean(AutoSend.KEY_ENABLED, false),
-        allowGroups = p.getBoolean(AutoSend.KEY_GROUPS, false),
         broadcastEnabled = p.getBoolean(AutoSend.KEY_BROADCAST_ENABLED, false),
-        token = p.getString(AutoSend.KEY_TOKEN, "") ?: "",
         jids = p.getString(AutoSend.KEY_JIDS, "") ?: "",
         broadcastHandlers = p.getString(AutoSend.KEY_BROADCAST_HANDLERS, "") ?: "",
         maxLen =
@@ -351,60 +345,66 @@ class WapController(private val context: Context,) {
   private fun loadSessions() {
     val s = service ?: return
     val remote = s.getRemotePreferences(GROUP)
-    Thread({
-      val res = Bridge.sessions(context.applicationContext, remote)
-      val json = res.getString(Bridge.EXTRA_JSON) ?: return@Thread
-      try {
-        val arr = JSONArray(json)
-        val list =
-          buildList {
-            for (i in 0 until arr.length()) {
-              val o = arr.getJSONObject(i)
-              val id = o.optString("session_id")
-              if (id.isEmpty()) continue
-              val name = o.optString("profile_name")
-              add(Session(id, "$name ($id)"))
+    Thread(
+      {
+        val res = Bridge.sessions(context.applicationContext, remote)
+        val json = res.getString(Bridge.EXTRA_JSON) ?: return@Thread
+        try {
+          val arr = JSONArray(json)
+          val list =
+            buildList {
+              for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val id = o.optString("session_id")
+                if (id.isEmpty()) continue
+                val name = o.optString("profile_name")
+                add(Session(id, "$name ($id)"))
+              }
             }
+          main.post {
+            sessions = list
+            selectedSession = remote.getString(Bridge.KEY_SESSION, "") ?: ""
           }
-        main.post {
-          sessions = list
-          selectedSession = remote.getString(Bridge.KEY_SESSION, "") ?: ""
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
-      }
-    }, "wap-sessions").start()
+      },
+      "wap-sessions",
+    ).start()
   }
 
   private fun loadPermissions() {
     val s = service ?: return
     val remote = s.getRemotePreferences(GROUP)
     val allowed = Features.parseNames(remote.getString(Bridge.KEY_ALLOWED, ""))
-    Thread({
-      val pm = context.packageManager
-      val list =
-        try {
-          pm
-            .getInstalledPackages(0)
-            .mapNotNull { info ->
-              val pkg = info.packageName
-              if (pkg == context.packageName) return@mapNotNull null
-              val ai = info.applicationInfo
-              val system =
-                ai != null && (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-              if (system && pkg !in allowed) return@mapNotNull null
-              AppEntry(pkg, appLabel(pm, info), pkg in allowed)
-            }.sortedWith(
-              compareByDescending<AppEntry> { it.allowed }
-                .thenBy { it.label.lowercase(Locale.getDefault()) },
-            )
-        } catch (_: Throwable) {
-          emptyList()
+    Thread(
+      {
+        val pm = context.packageManager
+        val list =
+          try {
+            pm
+              .getInstalledPackages(0)
+              .mapNotNull { info ->
+                val pkg = info.packageName
+                if (pkg == context.packageName) return@mapNotNull null
+                val ai = info.applicationInfo
+                val system =
+                  ai != null && (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                if (system && pkg !in allowed) return@mapNotNull null
+                AppEntry(pkg, appLabel(pm, info), pkg in allowed)
+              }.sortedWith(
+                compareByDescending<AppEntry> { it.allowed }
+                  .thenBy { it.label.lowercase(Locale.getDefault()) },
+              )
+          } catch (_: Throwable) {
+            emptyList()
+          }
+        main.post {
+          apps = list
+          allowedPackages = allowed
         }
-      main.post {
-        apps = list
-        allowedPackages = allowed
-      }
-    }, "wap-apps").start()
+      },
+      "wap-apps",
+    ).start()
   }
 
   private fun appLabel(pm: PackageManager, info: PackageInfo): String {
@@ -503,24 +503,9 @@ class WapController(private val context: Context,) {
     uiPrefs.edit().putString("theme_mode", mode.key).apply()
   }
 
-  fun setAutoSendEnabled(v: Boolean) {
-    writeBool(AutoSend.KEY_ENABLED, v)
-    autoSend = autoSend.copy(enabled = v)
-  }
-
-  fun setAllowGroups(v: Boolean) {
-    writeBool(AutoSend.KEY_GROUPS, v)
-    autoSend = autoSend.copy(allowGroups = v)
-  }
-
   fun setBroadcastEnabled(v: Boolean) {
     writeBool(AutoSend.KEY_BROADCAST_ENABLED, v)
     autoSend = autoSend.copy(broadcastEnabled = v)
-  }
-
-  fun setToken(v: String) {
-    writeString(AutoSend.KEY_TOKEN, v)
-    autoSend = autoSend.copy(token = v)
   }
 
   fun setJids(v: String) {
@@ -572,33 +557,39 @@ class WapController(private val context: Context,) {
       }
   }
 
-  fun generateToken() {
-    val bytes = ByteArray(24)
-    SecureRandom().nextBytes(bytes)
-    setToken(bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) })
-  }
-
   fun testSend() {
     val jid = firstJid()
     if (jid == null) {
       notify("Add a JID first")
       return
     }
-    val i =
-      Intent(AutoSend.ACTION_SEND).apply {
-        component = ComponentName(WHATSAPP, VOICE_ACTIVITY)
-        setPackage(WHATSAPP)
-        type = "text/plain"
-        putExtra(AutoSend.EXTRA_JID, jid)
-        putExtra(Intent.EXTRA_TEXT, "WAP auto-send test")
-        putExtra(AutoSend.EXTRA_TOKEN, autoSend.token.trim())
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    try {
-      context.startActivity(i)
-    } catch (_: Exception) {
-      notify("WhatsApp not installed")
+    val remote = remote()
+    if (remote == null) {
+      notify("Module inactive")
+      return
     }
+    val local = context.getSharedPreferences(Bridge.PREFS, Context.MODE_PRIVATE)
+    Thread(
+      {
+        val result =
+          Bridge.send(
+            context,
+            remote,
+            local,
+            null,
+            "WAP auto-send test",
+            null,
+            null,
+            jid,
+            null,
+            null,
+            false,
+          )
+        val err = result.getString(Bridge.EXTRA_ERROR)
+        main.post { notify(err ?: "Sent") }
+      },
+      "wap-test-send",
+    ).start()
   }
 
   private fun firstJid(): String? {
@@ -663,109 +654,118 @@ class WapController(private val context: Context,) {
 
   fun searchSmali(onResult: (DexSearch) -> Unit) {
     notify("Searching WhatsApp...")
-    Thread({
-      try {
-        val ai = context.packageManager.getApplicationInfo(WHATSAPP, 0)
-        val paths = mutableListOf<String>()
-        ai.sourceDir?.let { paths.add(it) }
-        ai.splitSourceDirs?.let { paths.addAll(it.toList()) }
-        val result = Dex.find(paths)
-        val ref = result.ref
-        val out =
-          if (ref == null) {
-            val sb = StringBuilder("Not working: ").append(result.error)
-            if (result.candidates.isNotEmpty()) {
-              sb.append(" | candidates:")
-              result.candidates.forEach { sb.append(' ').append(it.smali()) }
+    Thread(
+      {
+        try {
+          val ai = context.packageManager.getApplicationInfo(WHATSAPP, 0)
+          val paths = mutableListOf<String>()
+          ai.sourceDir?.let { paths.add(it) }
+          ai.splitSourceDirs?.let { paths.addAll(it.toList()) }
+          val result = Dex.find(paths)
+          val ref = result.ref
+          val out =
+            if (ref == null) {
+              val sb = StringBuilder("Not working: ").append(result.error)
+              if (result.candidates.isNotEmpty()) {
+                sb.append(" | candidates:")
+                result.candidates.forEach { sb.append(' ').append(it.smali()) }
+              }
+              sb.append(" | apks: ").append(result.paths)
+              DexSearch.Failed(sb.toString())
+            } else {
+              DexSearch.Found(ref.smali())
             }
-            sb.append(" | apks: ").append(result.paths)
-            DexSearch.Failed(sb.toString())
-          } else {
-            DexSearch.Found(ref.smali())
+          main.post { onResult(out) }
+        } catch (t: Throwable) {
+          main.post {
+            onResult(
+              DexSearch.Failed(
+                "Not working: ${t.javaClass.simpleName}: ${t.message}",
+              ),
+            )
           }
-        main.post { onResult(out) }
-      } catch (t: Throwable) {
-        main.post {
-          onResult(
-            DexSearch.Failed(
-              "Not working: ${t.javaClass.simpleName}: ${t.message}",
-            ),
-          )
         }
-      }
-    }, "wap-search").start()
+      },
+      "wap-search",
+    ).start()
   }
 
   fun openLsposed() {
     addLog("Opening LSPosed, needs root", 0)
-    Thread({
-      val action =
-        if (Build.VERSION.SDK_INT >= 29) {
-          "android.telephony.action.SECRET_CODE"
-        } else {
-          "android.provider.Telephony.SECRET_CODE"
+    Thread(
+      {
+        val action =
+          if (Build.VERSION.SDK_INT >= 29) {
+            "android.telephony.action.SECRET_CODE"
+          } else {
+            "android.provider.Telephony.SECRET_CODE"
+          }
+        val cmd =
+          "am broadcast -a $action -d android_secret_code://$LSPOSED_CODE android"
+        try {
+          val proc =
+            ProcessBuilder("su", "-c", cmd)
+              .redirectErrorStream(true)
+              .start()
+          if (!proc.waitFor(15, TimeUnit.SECONDS)) {
+            proc.destroy()
+            main.post { addLog("Not working: su timed out", 2) }
+            return@Thread
+          }
+          val code = proc.exitValue()
+          main.post {
+            addLog(
+              if (code == 0) {
+                "LSPosed broadcast sent"
+              } else {
+                "Not working: su exited with $code"
+              },
+              if (code == 0) 1 else 2,
+            )
+          }
+        } catch (_: Exception) {
+          main.post {
+            addLog(
+              "Not working: no root, open LSPosed from the dialer code",
+              2,
+            )
+          }
         }
-      val cmd =
-        "am broadcast -a $action -d android_secret_code://$LSPOSED_CODE android"
-      try {
-        val proc =
-          ProcessBuilder("su", "-c", cmd)
-            .redirectErrorStream(true)
-            .start()
-        if (!proc.waitFor(15, TimeUnit.SECONDS)) {
-          proc.destroy()
-          main.post { addLog("Not working: su timed out", 2) }
-          return@Thread
-        }
-        val code = proc.exitValue()
-        main.post {
-          addLog(
-            if (code == 0) {
-              "LSPosed broadcast sent"
-            } else {
-              "Not working: su exited with $code"
-            },
-            if (code == 0) 1 else 2,
-          )
-        }
-      } catch (_: Exception) {
-        main.post {
-          addLog(
-            "Not working: no root, open LSPosed from the dialer code",
-            2,
-          )
-        }
-      }
-    }, "wap-lsposed").start()
+      },
+      "wap-lsposed",
+    ).start()
   }
 
   fun forceStopWhatsApp() {
-    Thread({
-      val stopped =
-        try {
-          val p =
-            ProcessBuilder("su", "-c", "am force-stop $WHATSAPP")
-              .redirectErrorStream(true)
-              .start()
-          if (p.waitFor(5, TimeUnit.SECONDS)) {
-            p.exitValue() == 0
-          } else {
-            p.destroy()
+    Thread(
+      {
+        val stopped =
+          try {
+            val p =
+              ProcessBuilder("su", "-c", "am force-stop $WHATSAPP")
+                .redirectErrorStream(true)
+                .start()
+            if (p.waitFor(5, TimeUnit.SECONDS)) {
+              p.exitValue() == 0
+            } else {
+              p.destroy()
+              false
+            }
+          } catch (_: Throwable) {
             false
           }
-        } catch (_: Throwable) {
-          false
+        main.post {
+          notify(
+            if (stopped) {
+              "WhatsApp force-stopped"
+            } else {
+              "Couldn't force-stop WhatsApp"
+            },
+          )
         }
-      main.post {
-        notify(
-          if (stopped) {
-            "WhatsApp force-stopped"
-          } else {
-            "Couldn't force-stop WhatsApp"
-          },
-        )
-      }
-    }, "wap-force-stop").start()
+      },
+      "wap-force-stop",
+    ).start()
   }
 
   fun openAppInfo() {
@@ -778,6 +778,20 @@ class WapController(private val context: Context,) {
       context.startActivity(i)
     } catch (_: Exception) {
       notify("Couldn't open app info")
+    }
+  }
+
+  fun requestOverlayPermission() {
+    val i =
+      Intent(
+        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${context.packageName}"),
+      )
+    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+      context.startActivity(i)
+    } catch (_: Exception) {
+      notify("Could not open settings")
     }
   }
 
@@ -795,24 +809,27 @@ class WapController(private val context: Context,) {
   }
 
   private fun checkRoot() {
-    Thread({
-      val root =
-        try {
-          val p =
-            ProcessBuilder("su", "-c", "id")
-              .redirectErrorStream(true)
-              .start()
-          if (p.waitFor(5, TimeUnit.SECONDS)) {
-            p.exitValue() == 0
-          } else {
-            p.destroy()
+    Thread(
+      {
+        val root =
+          try {
+            val p =
+              ProcessBuilder("su", "-c", "id")
+                .redirectErrorStream(true)
+                .start()
+            if (p.waitFor(5, TimeUnit.SECONDS)) {
+              p.exitValue() == 0
+            } else {
+              p.destroy()
+              false
+            }
+          } catch (_: Throwable) {
             false
           }
-        } catch (_: Throwable) {
-          false
-        }
-      main.post { rootAvailable = root }
-    }, "wap-root").start()
+        main.post { rootAvailable = root }
+      },
+      "wap-root",
+    ).start()
   }
 
   private fun mergeFeatures(incoming: String?) {

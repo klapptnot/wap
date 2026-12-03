@@ -96,7 +96,6 @@ public class BridgeProvider
         extras == null ? null : decode (extras.getString ("attachment"));
       String mime = extras == null ? null : extras.getString ("mime");
       String jid = extras == null ? null : extras.getString ("jid");
-      String name = extras == null ? null : extras.getString ("name");
       String phone = extras == null ? null : extras.getString ("phone");
       String replyTo = extras == null ? null : extras.getString ("reply_to");
       boolean viewOnce = extras != null && boolExtra (extras, "view_once");
@@ -109,7 +108,6 @@ public class BridgeProvider
         attachment,
         mime,
         jid,
-        name,
         phone,
         replyTo,
         viewOnce

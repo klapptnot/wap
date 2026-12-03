@@ -1,9 +1,11 @@
 package ari.wap;
 
+import android.app.BroadcastOptions;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,7 +13,6 @@ import android.os.ResultReceiver;
 import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -30,7 +31,6 @@ final class Bridge {
   static final String ACTION_INCOMING = "ari.wap.INCOMING";
   static final String ACTION_MESSAGE = "ari.wap.MESSAGE";
 
-  static final String EXTRA_TOKEN = "ari.wap.TOKEN";
   static final String EXTRA_NAME = "ari.wap.NAME";
   static final String EXTRA_JID = "ari.wap.JID";
   static final String EXTRA_LIMIT = "ari.wap.LIMIT";
@@ -113,11 +113,6 @@ final class Bridge {
     int limit
   ) {
     Bundle out = new Bundle ();
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
     if (limit <= 0) {
       limit = Settings.getInt (
         remote, Settings.KEY_CONTACT_LIMIT, Settings.DEF_CONTACT_LIMIT, 10, 200
@@ -128,7 +123,6 @@ final class Bridge {
 
     Intent intent = new Intent (ACTION_QUERY_CONTACTS)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_NAME, prefix == null ? "" : prefix)
                       .putExtra (EXTRA_LIMIT, limit);
     Bundle data = ask (ctx, intent, timeout (remote));
@@ -186,15 +180,8 @@ final class Bridge {
   // available WhatsApp accounts, labelled by the caller
   static Bundle sessions (Context ctx, SharedPreferences remote) {
     Bundle out = new Bundle ();
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
     ensureReady (ctx, remote);
-    Intent intent = new Intent (ACTION_SESSIONS)
-                      .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master);
+    Intent intent = new Intent (ACTION_SESSIONS).setPackage ("com.whatsapp");
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -228,11 +215,6 @@ final class Bridge {
       out.putString (EXTRA_ERROR, "missing token");
       return out;
     }
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
     Map<String, Entry> map = load (local);
     Entry e = map.get (token);
     long now = System.currentTimeMillis ();
@@ -248,7 +230,6 @@ final class Bridge {
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_READ_MESSAGES)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_JID, e.jid)
                       .putExtra (EXTRA_LIMIT, limit);
     if (types != null && !types.trim ().isEmpty ()) {
@@ -290,11 +271,6 @@ final class Bridge {
       out.putString (EXTRA_ERROR, "missing id");
       return out;
     }
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
     Entry e = load (local).get (token);
     if (e == null || e.expiresAt < System.currentTimeMillis ()) {
       out.putString (EXTRA_ERROR, "unknown or expired token");
@@ -304,7 +280,6 @@ final class Bridge {
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_MEDIA)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_JID, e.jid)
                       .putExtra (EXTRA_ID, id);
     Bundle data = ask (ctx, intent, timeout (remote));
@@ -330,7 +305,6 @@ final class Bridge {
   static Bundle sendMedia (
     Context ctx,
     SharedPreferences remote,
-    String master,
     String jid,
     String attachment,
     String mime,
@@ -342,7 +316,6 @@ final class Bridge {
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_SEND_MEDIA)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_JID, jid)
                       .putExtra (EXTRA_ATTACHMENT, attachment)
                       .putExtra (EXTRA_MIME, mime)
@@ -383,11 +356,6 @@ final class Bridge {
     }
     if (emoji == null)
       emoji = "";
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
     Entry e = load (local).get (token);
     if (e == null || e.expiresAt < System.currentTimeMillis ()) {
       out.putString (EXTRA_ERROR, "unknown or expired token");
@@ -397,7 +365,6 @@ final class Bridge {
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_REACT)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_JID, e.jid)
                       .putExtra (EXTRA_ID, id)
                       .putExtra (EXTRA_EMOJI, emoji);
@@ -529,7 +496,6 @@ final class Bridge {
     return token;
   }
 
-  // resolves a bridge token and fires the same intent Termux:API would
   static Bundle send (
     Context ctx,
     SharedPreferences remote,
@@ -539,7 +505,6 @@ final class Bridge {
     String attachment,
     String mime,
     String jid,
-    String name,
     String phone,
     String replyTo,
     boolean viewOnce
@@ -555,14 +520,8 @@ final class Bridge {
       out.putString (EXTRA_ERROR, "text too long");
       return out;
     }
-    String master = master (remote);
-    if (master.isEmpty ()) {
-      out.putString (EXTRA_ERROR, "no master token");
-      return out;
-    }
 
     String targetJid;
-    String targetName;
     Entry e = null;
     Map<String, Entry> map = null;
     long now = System.currentTimeMillis ();
@@ -583,10 +542,8 @@ final class Bridge {
         return out;
       }
       targetJid = e.jid;
-      targetName = name == null || name.isEmpty () ? e.name : name;
     } else if (jid != null && !jid.isEmpty ()) {
       targetJid = jid;
-      targetName = name == null || name.isEmpty () ? jid : name;
     } else if (phone != null && !phone.isEmpty ()) {
       String digits = phone.replaceAll ("[^0-9]", "");
       if (digits.isEmpty ()) {
@@ -594,7 +551,6 @@ final class Bridge {
         return out;
       }
       targetJid = digits + "@s.whatsapp.net";
-      targetName = name == null || name.isEmpty () ? phone : name;
     } else {
       out.putString (EXTRA_ERROR, "missing token/jid/phone");
       return out;
@@ -602,97 +558,23 @@ final class Bridge {
 
     String type =
       hasAttachment && mime != null && !mime.isEmpty () ? mime : "text/plain";
-    String component;
-    String action;
-    Intent i;
-    StringBuilder cmd = new StringBuilder ();
 
     if (hasAttachment) {
       // attachments always go through the app's direct sender
       Bundle media = sendMedia (
-        ctx,
-        remote,
-        master,
-        targetJid,
-        attachment,
-        type,
-        text,
-        replyTo,
-        viewOnce
+        ctx, remote, targetJid, attachment, type, text, replyTo, viewOnce
       );
       String err = media.getString (EXTRA_ERROR);
       if (err != null) {
         out.putString (EXTRA_ERROR, err);
         return out;
       }
-      if (e != null && map != null) {
-        e.lastSendAt = now;
-        save (local, map);
-      }
-      out.putBoolean ("ok", true);
-      return out;
-    } else if (replyTo != null && !replyTo.isEmpty ()) {
-      // ask the hook to open the conversation and send the quoted text
-      Bundle textSend =
-        sendText (ctx, remote, master, targetJid, text, replyTo);
-      String err = textSend.getString (EXTRA_ERROR);
-      if (err == null) {
-        if (e != null && map != null) {
-          e.lastSendAt = now;
-          save (local, map);
-        }
-        out.putBoolean ("ok", true);
-        return out;
-      }
-      out.putString (EXTRA_ERROR, err);
-      return out;
     } else {
-      component =
-        "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity";
-      action = AutoSend.ACTION_SEND;
-      i = new Intent (action);
-      i.setComponent (new ComponentName ("com.whatsapp", component));
-      i.setPackage ("com.whatsapp");
-      i.setType (type);
-      i.putExtra (AutoSend.EXTRA_JID, targetJid);
-      if (text != null)
-        i.putExtra (Intent.EXTRA_TEXT, text);
-      i.putExtra (AutoSend.EXTRA_TOKEN, master);
-      i.putExtra (
-        "com.google.android.voicesearch.extra.RECIPIENT_CONTACT_NAME",
-        targetName
-      );
-
-      cmd.append ("am start -n com.whatsapp/")
-        .append (component)
-        .append (" -p com.whatsapp")
-        .append (" -a ")
-        .append (action)
-        .append (" -t ")
-        .append (shellQuote (type))
-        .append (" -f 0x10000000")
-        .append (" --es ")
-        .append (AutoSend.EXTRA_JID)
-        .append (' ')
-        .append (shellQuote (targetJid))
-        .append (
-          " --es com.google.android.voicesearch.extra.RECIPIENT_CONTACT_NAME "
-        )
-        .append (shellQuote (targetName))
-        .append (" --es ari.wap.AUTOSEND_TOKEN ")
-        .append (shellQuote (master));
-      if (text != null) {
-        cmd.append (" --es android.intent.extra.TEXT ")
-          .append (shellQuote (text));
-      }
-    }
-    i.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
-
-    if (!amStart (cmd.toString ())) {
-      try {
-        ctx.startActivity (i);
-      } catch (Throwable t) {
-        out.putString (EXTRA_ERROR, "could not start WhatsApp");
+      // text sends go through the app's direct sender, with or without a quote
+      Bundle textSend = sendText (ctx, remote, targetJid, text, replyTo);
+      String err = textSend.getString (EXTRA_ERROR);
+      if (err != null) {
+        out.putString (EXTRA_ERROR, err);
         return out;
       }
     }
@@ -704,11 +586,10 @@ final class Bridge {
     return out;
   }
 
-  // asks the hook to open the conversation and send a quoted text message
+  // asks the hook to send text through the app's text sender
   private static Bundle sendText (
     Context ctx,
     SharedPreferences remote,
-    String master,
     String jid,
     String text,
     String replyTo
@@ -717,7 +598,6 @@ final class Bridge {
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_SEND_TEXT)
                       .setPackage ("com.whatsapp")
-                      .putExtra (EXTRA_TOKEN, master)
                       .putExtra (EXTRA_JID, jid)
                       .putExtra (EXTRA_TEXT, text)
                       .putExtra (EXTRA_REPLY_TO, replyTo);
@@ -750,7 +630,14 @@ final class Bridge {
         }
       };
     intent.putExtra (EXTRA_RESULT, receiver);
-    ctx.sendBroadcast (intent);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      // let the hook see who sent the broadcast
+      BroadcastOptions options = BroadcastOptions.makeBasic ();
+      options.setShareIdentityEnabled (true);
+      ctx.sendBroadcast (intent, null, options.toBundle ());
+    } else {
+      ctx.sendBroadcast (intent);
+    }
 
     synchronized (lock) {
       long deadline = System.currentTimeMillis () + timeoutMs;
@@ -779,27 +666,16 @@ final class Bridge {
     if (System.currentTimeMillis () - readyAt < readyTtl)
       return;
 
-    String cmd =
-      "am start -n "
-      + "com.whatsapp/"
-      + "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity"
-      + " -p com.whatsapp"
-      + " -a " + AutoSend.ACTION_SEND + " -t text/plain"
-      + " -f 0x10000000";
-    if (!amStart (cmd)) {
-      Intent i = new Intent (AutoSend.ACTION_SEND);
-      i.setComponent (new ComponentName (
-        "com.whatsapp",
-        "com.whatsapp.voicemessaging.productinfra.VoiceMessagingActivity"
-      ));
-      i.setPackage ("com.whatsapp");
-      i.setType ("text/plain");
-      i.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
-      try {
-        ctx.startActivity (i);
-      } catch (Throwable ignored) {
-        // the query is still attempted
-      }
+    Intent i =
+      ctx.getPackageManager ().getLaunchIntentForPackage ("com.whatsapp");
+    if (i == null)
+      return;
+    i.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
+    // su must not be used here.
+    try {
+      ctx.startActivity (i);
+    } catch (Throwable ignored) {
+      // the query is still attempted
     }
     long warmup =
       Settings.getInt (remote, Settings.KEY_WARMUP, Settings.DEF_WARMUP, 1, 15)
@@ -816,26 +692,6 @@ final class Bridge {
     }
   }
 
-  // root can start the activity even when the module app is in the background
-  private static boolean amStart (String cmd) {
-    try {
-      Process p = new ProcessBuilder ("su", "-c", cmd)
-                    .redirectErrorStream (true)
-                    .start ();
-      if (p.waitFor (10, TimeUnit.SECONDS)) {
-        return p.exitValue () == 0;
-      }
-      p.destroy ();
-    } catch (Throwable ignored) {
-      // no root or no su
-    }
-    return false;
-  }
-
-  private static String shellQuote (String s) {
-    return "'" + s.replace ("'", "'\\''") + "'";
-  }
-
   private static long timeout (SharedPreferences remote) {
     return Settings.getInt (
              remote,
@@ -845,11 +701,6 @@ final class Bridge {
              30
            )
   * 1000L;
-  }
-
-  static String master (SharedPreferences remote) {
-    String t = remote.getString (AutoSend.KEY_TOKEN, "");
-    return t == null ? "" : t;
   }
 
   static int ttlMinutes (SharedPreferences remote) {

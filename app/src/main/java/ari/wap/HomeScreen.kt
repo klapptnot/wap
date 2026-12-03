@@ -46,7 +46,7 @@ fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
         row { shape ->
           NavCard(
             "Auto-send",
-            "Whitelist-gated sends from Termux:API",
+            "Whitelist-gated message content provider",
             shape = shape,
           ) { onNavigate(Route.AutoSend) }
         }
