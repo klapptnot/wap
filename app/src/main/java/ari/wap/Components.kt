@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +36,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
@@ -43,15 +44,20 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     text = text,
     style = MaterialTheme.typography.titleSmallEmphasized,
     color = MaterialTheme.colorScheme.primary,
-    modifier = modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp),
+    modifier =
+      modifier.padding(
+        start = Dimens.XsPadding,
+        top = Dimens.SectionTitleTop,
+        bottom = Dimens.InlineSpacing,
+      ),
   )
 }
 
 @Composable
 fun WapCard(
   modifier: Modifier = Modifier,
-  shape: Shape = RoundedCornerShape(10.dp),
-  verticalPadding: Dp = 16.dp,
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
+  verticalPadding: Dp = Dimens.CardVerticalPadding,
   onClick: (() -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -67,7 +73,10 @@ fun WapCard(
       colors = colors,
     ) {
       Column(
-        Modifier.padding(horizontal = 16.dp, vertical = verticalPadding),
+        Modifier.padding(
+          horizontal = Dimens.CardHorizontalPadding,
+          vertical = verticalPadding,
+        ),
         content = content,
       )
     }
@@ -78,7 +87,10 @@ fun WapCard(
       colors = colors,
     ) {
       Column(
-        Modifier.padding(horizontal = 16.dp, vertical = verticalPadding),
+        Modifier.padding(
+          horizontal = Dimens.CardHorizontalPadding,
+          vertical = verticalPadding,
+        ),
         content = content,
       )
     }
@@ -114,7 +126,7 @@ fun SwitchRow(
         )
       }
     }
-    Spacer(Modifier.width(12.dp))
+    Spacer(Modifier.width(Dimens.ItemSpacing))
     Switch(
       checked = checked,
       onCheckedChange = onCheckedChange,
@@ -129,10 +141,10 @@ fun SwitchCard(
   subtitle: String? = null,
   checked: Boolean,
   enabled: Boolean = true,
-  shape: Shape = RoundedCornerShape(10.dp),
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
   onCheckedChange: (Boolean) -> Unit,
 ) {
-  WapCard(shape = shape, verticalPadding = 7.5.dp) {
+  WapCard(shape = shape, verticalPadding = Dimens.CardCompactVerticalPadding) {
     SwitchRow(
       title = title,
       subtitle = subtitle,
@@ -190,15 +202,101 @@ fun TextFieldRow(
   minLines: Int = 1,
   modifier: Modifier = Modifier,
 ) {
+  val labelSlot: (@Composable () -> Unit)? =
+    if (title.isNotEmpty()) {
+      { Text(title) }
+    } else {
+      null
+    }
   OutlinedTextField(
     value = value,
     onValueChange = onValueChange,
-    label = { Text(title) },
+    label = labelSlot,
     placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
     singleLine = singleLine,
     minLines = minLines,
+    shape = RoundedCornerShape(Dimens.FieldRadius),
     modifier = modifier.fillMaxWidth(),
   )
+}
+
+@Composable
+fun SliderCard(
+  title: String,
+  subtitle: String,
+  value: Int,
+  range: IntRange,
+  unit: String = "",
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
+  onValueChange: (Int) -> Unit,
+) {
+  WapCard(shape = shape) {
+    SliderRow(
+      title = title,
+      subtitle = subtitle,
+      value = value,
+      range = range,
+      unit = unit,
+      onValueChange = onValueChange,
+    )
+  }
+}
+
+// Card with a title, an explanation, and a control below them
+@Composable
+fun FieldCard(
+  title: String,
+  subtitle: String,
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  WapCard(shape = shape) {
+    Text(
+      title,
+      style = MaterialTheme.typography.titleMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+      subtitle,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(Dimens.ItemSpacing))
+    content()
+  }
+}
+
+@Composable
+fun ButtonsCard(
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
+  content: @Composable RowScope.() -> Unit,
+) {
+  WapCard(shape = shape, verticalPadding = Dimens.CardCompactVerticalPadding) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing),
+      content = content,
+    )
+  }
+}
+
+@Composable
+fun InfoCard(
+  title: String,
+  text: String,
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
+) {
+  WapCard(shape = shape) {
+    Text(
+      title,
+      style = MaterialTheme.typography.titleMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+      text,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
 }
 
 @Composable
@@ -211,13 +309,15 @@ fun CodeCard(title: String, code: String) {
         style = MaterialTheme.typography.titleSmallEmphasized,
         modifier = Modifier.weight(1f),
       )
-      TextButton(onClick = {
-        val cm =
-          context.getSystemService(
-            Context.CLIPBOARD_SERVICE,
-          ) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(title, code))
-      }) {
+      TextButton(
+        onClick = {
+          val cm =
+            context.getSystemService(
+              Context.CLIPBOARD_SERVICE,
+            ) as ClipboardManager
+          cm.setPrimaryClip(ClipData.newPlainText(title, code))
+        },
+      ) {
         Text("Copy")
       }
     }
@@ -228,7 +328,7 @@ fun CodeCard(title: String, code: String) {
           fontFamily = FontFamily.Monospace,
         ),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+      modifier = Modifier.fillMaxWidth().padding(top = Dimens.XsPadding),
     )
   }
 }
@@ -248,7 +348,7 @@ fun DocCard(name: String, description: String) {
       description,
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(top = 2.dp),
+      modifier = Modifier.padding(top = Dimens.XxsPadding),
     )
   }
 }
@@ -257,7 +357,7 @@ fun DocCard(name: String, description: String) {
 fun NavCard(
   title: String,
   subtitle: String,
-  shape: Shape = RoundedCornerShape(10.dp),
+  shape: Shape = RoundedCornerShape(Dimens.CardRadius),
   onClick: () -> Unit,
 ) {
   WapCard(shape = shape, onClick = onClick) {
@@ -273,7 +373,7 @@ fun NavCard(
       AppIcon(
         icon = { ctx, tint -> AppIcons.chevronRight(ctx, tint) },
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(24.dp),
+        modifier = Modifier.size(Dimens.IconSize),
       )
     }
   }
@@ -298,9 +398,9 @@ fun StatusCard(active: Boolean, onOpenLsposed: () -> Unit) {
       AppIcon(
         icon = icon,
         tint = color,
-        modifier = Modifier.size(28.dp),
+        modifier = Modifier.size(Dimens.IconSizeLarge),
       )
-      Spacer(Modifier.width(12.dp))
+      Spacer(Modifier.width(Dimens.ItemSpacing))
       Column(Modifier.weight(1f)) {
         Text(
           if (active) "Module is active" else "Module is disabled",
@@ -332,9 +432,9 @@ class RowGroupScope {
 @Composable
 fun RowGroup(
   modifier: Modifier = Modifier,
-  spacing: Dp = 2.dp,
-  outerRadius: Dp = 24.dp,
-  innerRadius: Dp = 10.dp,
+  spacing: Dp = Dimens.GroupSpacing,
+  outerRadius: Dp = Dimens.GroupOuterRadius,
+  innerRadius: Dp = Dimens.GroupInnerRadius,
   content: @Composable RowGroupScope.() -> Unit,
 ) {
   val scope = remember { RowGroupScope() }
@@ -346,12 +446,17 @@ fun RowGroup(
     verticalArrangement = Arrangement.spacedBy(spacing),
   ) {
     for (index in scope.rows.indices) {
-      scope.rows[index](rowShape(index, count, outerRadius, innerRadius))
+      scope.rows[index](groupShape(index, count, outerRadius, innerRadius))
     }
   }
 }
 
-private fun rowShape(index: Int, count: Int, outer: Dp, inner: Dp): Shape {
+fun groupShape(
+  index: Int,
+  count: Int,
+  outer: Dp = Dimens.GroupOuterRadius,
+  inner: Dp = Dimens.GroupInnerRadius,
+): Shape {
   if (count <= 1) return RoundedCornerShape(outer)
   val top = if (index == 0) outer else inner
   val bottom = if (index == count - 1) outer else inner

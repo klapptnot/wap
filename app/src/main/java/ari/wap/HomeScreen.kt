@@ -17,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 
 @Composable
 fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
@@ -25,12 +24,12 @@ fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
-        start = 16.dp,
-        top = 16.dp,
-        end = 16.dp,
-        bottom = 128.dp,
+        start = Dimens.ScreenPadding,
+        top = Dimens.ScreenPadding,
+        end = Dimens.ScreenPadding,
+        bottom = Dimens.ScreenBottomInset,
       ),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
     item {
       StatusCard(controller.active) { controller.openLsposed() }
@@ -104,7 +103,7 @@ private fun LogCard(controller: WapController) {
     } else {
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(max = Dimens.LogMaxHeight),
       ) {
         items(controller.logLines) { line ->
           Text(

@@ -82,7 +82,7 @@ fun WapApp(controller: WapController) {
                       AppIcons.chevronLeft(ctx, tint)
                     },
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(Dimens.IconSize),
                   )
                 }
               }
@@ -99,7 +99,7 @@ fun WapApp(controller: WapController) {
             modifier =
               Modifier
                 .navigationBarsPadding()
-                .padding(bottom = 96.dp),
+                .padding(bottom = Dimens.NavBarContentInset),
           )
         },
       ) { padding ->
@@ -157,13 +157,16 @@ private fun WapBottomBar(
       modifier
         .fillMaxWidth()
         .navigationBarsPadding()
-        .padding(horizontal = 24.dp, vertical = 12.dp),
+        .padding(
+          horizontal = Dimens.NavBarHorizontalPadding,
+          vertical = Dimens.NavBarVerticalPadding,
+        ),
   ) {
     Surface(
-      shape = RoundedCornerShape(28.dp),
+      shape = RoundedCornerShape(Dimens.NavBarRadius),
       color = MaterialTheme.colorScheme.surfaceContainer,
-      tonalElevation = 3.dp,
-      shadowElevation = 6.dp,
+      tonalElevation = Dimens.NavBarTonalElevation,
+      shadowElevation = Dimens.NavBarShadowElevation,
     ) {
       NavigationBar(
         containerColor = Color.Transparent,
@@ -179,7 +182,7 @@ private fun WapBottomBar(
               AppIcon(
                 icon = { ctx, tint -> navIcon(route, ctx, tint) },
                 tint = LocalContentColor.current,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(Dimens.IconSize),
               )
             },
             label = { Text(route.navLabel) },

@@ -14,12 +14,12 @@ fun ApiReferenceScreen() {
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
-        start = 16.dp,
-        top = 16.dp,
-        end = 16.dp,
-        bottom = 128.dp,
+        start = Dimens.ScreenPadding,
+        top = Dimens.ScreenPadding,
+        end = Dimens.ScreenPadding,
+        bottom = Dimens.ScreenBottomInset,
       ),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
     item { SectionTitle("Examples") }
     item {
