@@ -1,5 +1,9 @@
 package ari.wap
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,14 +33,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun StatusScreen(controller: WapController) {
   LaunchedEffect(Unit) { controller.refreshStatus() }
   val found = controller.statusChecks.count { it.found }
   val total = controller.statusChecks.size
+  val missing = total - found
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -48,9 +58,22 @@ fun StatusScreen(controller: WapController) {
   ) {
     item { SectionTitle("Module") }
     item { SummaryCard(controller, found, total) }
-    item { SectionTitle("Tests") }
+    item { SectionTitle("Self test") }
     item { TestCard(controller) }
-    item { SectionTitle("Methods") }
+    if (controller.testSteps.isNotEmpty()) {
+      item { StepList(controller.testSteps) }
+    }
+    item {
+      SectionTitle(
+        if (missing >
+          0
+        ) {
+          "Methods · $missing missing"
+        } else {
+          "Methods"
+        },
+      )
+    }
     if (controller.statusChecks.isEmpty()) {
       item {
         InfoCard(
@@ -61,7 +84,8 @@ fun StatusScreen(controller: WapController) {
     } else {
       item {
         RowGroup {
-          controller.statusChecks.forEach { check ->
+          // missing methods first, they are the ones that need a look
+          controller.statusChecks.sortedBy { it.found }.forEach { check ->
             row { shape -> CheckRow(check, shape) }
           }
         }
@@ -72,6 +96,7 @@ fun StatusScreen(controller: WapController) {
 
 @Composable
 private fun SummaryCard(controller: WapController, found: Int, total: Int) {
+  val context = LocalContext.current
   val pct = if (total > 0) found.toFloat() / total else 0f
   WapCard {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -129,12 +154,17 @@ private fun SummaryCard(controller: WapController, found: Int, total: Int) {
         onClick = { controller.refreshStatus() },
         modifier = Modifier.weight(1f),
       ) { Text("Refresh") }
-      if (!controller.active) {
-        OutlinedButton(
-          onClick = { controller.openLsposed() },
-          modifier = Modifier.weight(1f),
-        ) { Text("Open LSPosed") }
-      }
+      OutlinedButton(
+        onClick = { copyReport(context, buildReport(controller)) },
+        modifier = Modifier.weight(1f),
+      ) { Text("Copy report") }
+    }
+    if (!controller.active) {
+      Spacer(Modifier.height(Dimens.InlineSpacing))
+      OutlinedButton(
+        onClick = { controller.openLsposed() },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text("Open LSPosed") }
     }
   }
 }
@@ -154,7 +184,7 @@ private fun TestCard(controller: WapController) {
     row { shape ->
       FieldCard(
         "Target",
-        "Search a name; the first result is the test target",
+        "Search a name, then pick who the tests talk to",
         shape,
       ) {
         Column(verticalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
@@ -168,83 +198,182 @@ private fun TestCard(controller: WapController) {
             onClick = { controller.testContactQuery() },
             modifier = Modifier.fillMaxWidth(),
           ) { Text("Query") }
-          if (controller.contactResults.isNotEmpty()) {
-            controller.contactResults.forEach { c -> ContactRow(c) }
+          controller.contactResults.forEachIndexed { index, c ->
+            ContactRow(c, index == controller.testTargetIndex) {
+              controller.selectTestTarget(index)
+            }
           }
         }
       }
     }
-    row { shape ->
-      val target = controller.contactResults.firstOrNull()
-      val enabled = target != null
-      FieldCard(
-        "Self tests",
-        if (target != null) {
-          "Target: ${target.name.ifEmpty { "(no name)" }}"
-        } else {
-          "Search for a contact above to enable the tests"
-        },
-        shape,
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
-            Button(
-              onClick = { controller.testSendSelf() },
-              enabled = enabled,
-              modifier = Modifier.weight(1f),
-            ) { Text("Send") }
-            OutlinedButton(
-              onClick = { controller.testReadSelf() },
-              enabled = enabled,
-              modifier = Modifier.weight(1f),
-            ) { Text("Read") }
-          }
-          Row(horizontalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
-            OutlinedButton(
-              onClick = { controller.testReactSelf() },
-              enabled = enabled,
-              modifier = Modifier.weight(1f),
-            ) { Text("React") }
-            OutlinedButton(
-              onClick = { controller.testReplySelf() },
-              enabled = enabled,
-              modifier = Modifier.weight(1f),
-            ) { Text("Reply") }
-          }
-          if (controller.testResult.isNotEmpty()) {
-            Text(
-              controller.testResult,
-              style =
-                MaterialTheme.typography.bodySmall.copy(
-                  fontFamily = FontFamily.Monospace,
-                ),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
+    row { shape -> RunCard(controller, shape) }
+  }
+}
+
+@Composable
+private fun RunCard(controller: WapController, shape: Shape) {
+  val target = controller.testTarget
+  val steps = controller.testSteps
+  val running = controller.testRunning
+  val finished = steps.count { it.state.finished }
+  val failed = steps.count { it.state == StepState.Fail }
+  val warned = steps.count { it.state == StepState.Warn }
+  val passed = steps.count { it.state == StepState.Pass }
+  FieldCard(
+    "Run all tests",
+    if (target != null) {
+      "${target.name.ifEmpty { "(no name)" }} · ${SelfTest.names.size} steps"
+    } else {
+      "Search for a contact above to enable the tests"
+    },
+    shape,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
+      Row(horizontalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
+        Button(
+          onClick = { controller.runSelfTests() },
+          enabled = target != null && !running,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(
+            when {
+              running -> "Running…"
+              steps.isEmpty() -> "Run"
+              else -> "Run again"
+            },
+          )
         }
+        if (running) {
+          OutlinedButton(
+            onClick = { controller.stopSelfTests() },
+            modifier = Modifier.weight(1f),
+          ) { Text("Stop") }
+        }
+      }
+      if (steps.isNotEmpty()) {
+        LinearProgressIndicator(
+          progress = { finished.toFloat() / steps.size },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+          buildList {
+            add("$passed passed")
+            if (failed > 0) add("$failed failed")
+            if (warned > 0) add("$warned warning${if (warned > 1) "s" else ""}")
+          }.joinToString(" · "),
+          style = MaterialTheme.typography.bodyMedium,
+          color =
+            if (failed > 0) {
+              MaterialTheme.colorScheme.error
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
       }
     }
   }
 }
 
+private val StepState.finished: Boolean
+  get() = this != StepState.Pending && this != StepState.Running
+
 @Composable
-private fun ContactRow(c: ContactResult) {
-  Column(Modifier.fillMaxWidth().padding(vertical = Dimens.XxsPadding)) {
-    Text(
-      c.name.ifEmpty { "(no name)" },
-      style = MaterialTheme.typography.bodyLarge,
-    )
-    Text(
-      c.token.take(12) + "…" +
-        (if (c.group) " · group" else "") +
-        (if (c.business) " · business" else "") +
-        (if (c.hasChat) "" else " · no chat"),
-      style =
-        MaterialTheme.typography.bodySmall.copy(
-          fontFamily = FontFamily.Monospace,
-        ),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun StepList(steps: List<TestStep>) {
+  RowGroup {
+    steps.forEach { step -> row { shape -> StepRow(step, shape) } }
+  }
+}
+
+@Composable
+private fun StepRow(step: TestStep, shape: Shape) {
+  WapCard(shape = shape, verticalPadding = Dimens.CardCompactVerticalPadding) {
+    Row(verticalAlignment = Alignment.Top) {
+      Box(
+        Modifier.size(24.dp).padding(end = Dimens.InlineSpacing),
+        contentAlignment = Alignment.Center,
+      ) {
+        if (step.state == StepState.Running) {
+          CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        } else {
+          Text(
+            step.state.glyph,
+            style = MaterialTheme.typography.titleMedium,
+            color = step.state.color(),
+          )
+        }
+      }
+      Column(Modifier.weight(1f)) {
+        Text(step.name, style = MaterialTheme.typography.bodyLarge)
+        if (step.detail.isNotEmpty()) {
+          Text(
+            step.detail,
+            style =
+              MaterialTheme.typography.bodySmall.copy(
+                fontFamily = FontFamily.Monospace,
+              ),
+            color =
+              if (step.state == StepState.Fail) {
+                MaterialTheme.colorScheme.error
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+          )
+        }
+      }
+      if (step.millis > 0) {
+        Text(
+          "${step.millis} ms",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+private val StepState.glyph: String
+  get() =
+    when (this) {
+      StepState.Pass -> "✓"
+      StepState.Fail -> "✗"
+      StepState.Warn -> "!"
+      StepState.Skipped -> "–"
+      else -> "○"
+    }
+
+@Composable
+private fun StepState.color(): Color =
+  when (this) {
+    StepState.Pass -> MaterialTheme.colorScheme.primary
+    StepState.Fail -> MaterialTheme.colorScheme.error
+    StepState.Warn -> MaterialTheme.colorScheme.tertiary
+    else -> MaterialTheme.colorScheme.outline
+  }
+
+@Composable
+private fun ContactRow(c: ContactResult, selected: Boolean, onSelect: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().clickable { onSelect() },
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    RadioButton(selected = selected, onClick = onSelect)
+    Column(Modifier.weight(1f).padding(vertical = Dimens.XxsPadding)) {
+      Text(
+        c.name.ifEmpty { "(no name)" },
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      Text(
+        c.token.take(12) + "…" +
+          (if (c.group) " · group" else "") +
+          (if (c.business) " · business" else "") +
+          (if (c.hasChat) "" else " · no chat"),
+        style =
+          MaterialTheme.typography.bodySmall.copy(
+            fontFamily = FontFamily.Monospace,
+          ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 }
 
@@ -320,4 +449,34 @@ private fun CheckRow(check: StatusCheck, shape: Shape) {
       }
     }
   }
+}
+
+// plain text for bug reports: versions, what is missing, what the tests said
+private fun buildReport(controller: WapController): String =
+  buildString {
+    val m = controller.mapping
+    appendLine("WAP status")
+    appendLine("module: ${if (controller.active) "active" else "disabled"}")
+    if (m != null) {
+      appendLine(
+        "whatsapp: ${m.version.ifEmpty { "?" }} · mapping ${m.mapping}" +
+          (if (m.exact) "" else " (fallback)"),
+      )
+    }
+    val checks = controller.statusChecks
+    appendLine("methods: ${checks.count { it.found }}/${checks.size}")
+    checks.filter { !it.found }.forEach { appendLine("  ✗ ${it.name}: ${it.detail}") }
+    if (controller.testSteps.isNotEmpty()) {
+      appendLine("self test:")
+      controller.testSteps.forEach {
+        val note = it.detail.replace("\n", "; ")
+        val tail = if (note.isEmpty()) "" else ": $note"
+        appendLine("  ${it.state.glyph} ${it.name}$tail")
+      }
+    }
+  }.trim()
+
+private fun copyReport(context: Context, report: String) {
+  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+  cm.setPrimaryClip(ClipData.newPlainText("WAP status", report))
 }

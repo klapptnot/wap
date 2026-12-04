@@ -134,10 +134,20 @@ class WapController(private val context: Context,) {
     private set
   var testQuery by mutableStateOf("")
     private set
-  var testResult by mutableStateOf("")
+  var testSteps by mutableStateOf<List<TestStep>>(emptyList())
+    private set
+  var testRunning by mutableStateOf(false)
+    private set
+  var testTargetIndex by mutableStateOf(0)
     private set
   var contactResults by mutableStateOf<List<ContactResult>>(emptyList())
     private set
+
+  val testTarget: ContactResult?
+    get() = contactResults.getOrNull(testTargetIndex)
+
+  @Volatile private var testStop = false
+
   var mapping by mutableStateOf<MappingStatus?>(null)
     private set
 
@@ -687,6 +697,7 @@ class WapController(private val context: Context,) {
   fun updateTestQuery(query: String) {
     testQuery = query
     contactResults = emptyList()
+    testTargetIndex = 0
   }
 
   // all tests go through the content provider, the same path as `content call`
@@ -711,137 +722,42 @@ class WapController(private val context: Context,) {
       putString("session", testSession)
     }
 
-  // reactions and add-ons are not real chat messages, so they cannot be quoted
-  private fun lastMessageId(json: String): String? {
-    val arr = JSONArray(json)
-    for (i in arr.length() - 1 downTo 0) {
-      val o = arr.getJSONObject(i)
-      if (o.optString("type") == "reaction") continue
-      val id = o.optString("id")
-      if (id.isNotEmpty()) return id
-    }
-    return null
+  fun selectTestTarget(index: Int) {
+    testTargetIndex = index
   }
 
-  // tests only run against the contact the user explicitly searched for
-  private fun runTest(label: String, block: (ContactResult) -> String) {
-    val target = contactResults.firstOrNull()
+  fun runSelfTests() {
+    val target = testTarget
     if (target == null) {
-      testResult = "$label: search for a contact first"
+      notify("Search for a contact first")
       return
     }
-    testResult = "$label: running…"
+    if (testRunning) return
+    testRunning = true
+    testStop = false
+    val session = testSession
     Thread(
       {
-        val out =
-          try {
-            block(target)
-          } catch (t: Throwable) {
-            "${t.javaClass.simpleName}: ${t.message}"
-          }
-        main.post { testResult = "$label: $out" }
+        try {
+          SelfTest(
+            context,
+            target,
+            session,
+            { method, extras -> call(method, extras) },
+            { steps -> main.post { testSteps = steps } },
+            { testStop },
+          ).run()
+        } finally {
+          main.post { testRunning = false }
+        }
       },
-      "wap-test-$label",
+      "wap-self-test",
     ).start()
   }
 
-  fun testSendSelf() =
-    runTest("send") { target ->
-      val res =
-        call(
-          "send",
-          Bundle().apply {
-            putString("token", target.token)
-            putString("text", "WAP test")
-            putString("session", testSession)
-          },
-        )
-      res.getString(Bridge.EXTRA_ERROR) ?: "sent to ${target.name}"
-    }
-
-  fun testReadSelf() =
-    runTest("read") { target ->
-      val res =
-        call(
-          "read",
-          Bundle().apply {
-            putString("token", target.token)
-            putInt("limit", 10)
-            putString("session", testSession)
-          },
-        )
-      val err = res.getString(Bridge.EXTRA_ERROR)
-      if (err != null) {
-        err
-      } else {
-        val json = res.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
-        "${JSONArray(json).length()} messages from ${target.name}"
-      }
-    }
-
-  fun testReactSelf() =
-    runTest("react") { target ->
-      val read =
-        call(
-          "read",
-          Bundle().apply {
-            putString("token", target.token)
-            putInt("limit", 10)
-            putString("session", testSession)
-          },
-        )
-      val err = read.getString(Bridge.EXTRA_ERROR)
-      if (err != null) {
-        err
-      } else {
-        val json = read.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
-        val id =
-          lastMessageId(json) ?: return@runTest "no messages from ${target.name}"
-        val res =
-          call(
-            "react",
-            Bundle().apply {
-              putString("token", target.token)
-              putString("id", id)
-              putString("emoji", "👍")
-              putString("session", testSession)
-            },
-          )
-        res.getString(Bridge.EXTRA_ERROR) ?: "reacted to $id in ${target.name}"
-      }
-    }
-
-  fun testReplySelf() =
-    runTest("reply") { target ->
-      val read =
-        call(
-          "read",
-          Bundle().apply {
-            putString("token", target.token)
-            putInt("limit", 10)
-            putString("session", testSession)
-          },
-        )
-      val err = read.getString(Bridge.EXTRA_ERROR)
-      if (err != null) {
-        err
-      } else {
-        val json = read.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
-        val id =
-          lastMessageId(json) ?: return@runTest "no messages from ${target.name}"
-        val res =
-          call(
-            "send",
-            Bundle().apply {
-              putString("token", target.token)
-              putString("text", "WAP reply")
-              putString("reply_to", id)
-              putString("session", testSession)
-            },
-          )
-        res.getString(Bridge.EXTRA_ERROR) ?: "replied to $id in ${target.name}"
-      }
-    }
+  fun stopSelfTests() {
+    testStop = true
+  }
 
   fun testContactQuery() {
     if (testQuery.isBlank()) {
