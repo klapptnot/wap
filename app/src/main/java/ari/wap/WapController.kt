@@ -46,7 +46,6 @@ data class WapSettings(
 
 data class AutoSendSettings(
   val broadcastEnabled: Boolean = false,
-  val jids: String = "",
   val broadcastHandlers: String = "",
   val maxLen: Int = AutoSend.DEF_MAX_LEN,
 )
@@ -306,14 +305,9 @@ class WapController(private val context: Context,) {
 
   private fun loadAutoSend() {
     val p = remote() ?: return
-    // the master token was removed; drop any value left by an older build
-    if (p.contains("autosend_token")) {
-      p.edit().remove("autosend_token").apply()
-    }
     autoSend =
       AutoSendSettings(
         broadcastEnabled = p.getBoolean(AutoSend.KEY_BROADCAST_ENABLED, false),
-        jids = p.getString(AutoSend.KEY_JIDS, "") ?: "",
         broadcastHandlers = p.getString(AutoSend.KEY_BROADCAST_HANDLERS, "") ?: "",
         maxLen =
           Settings.getInt(
@@ -508,11 +502,6 @@ class WapController(private val context: Context,) {
     autoSend = autoSend.copy(broadcastEnabled = v)
   }
 
-  fun setJids(v: String) {
-    writeString(AutoSend.KEY_JIDS, v)
-    autoSend = autoSend.copy(jids = v)
-  }
-
   fun setBroadcastHandlers(v: String) {
     writeString(AutoSend.KEY_BROADCAST_HANDLERS, v)
     autoSend = autoSend.copy(broadcastHandlers = v)
@@ -558,11 +547,6 @@ class WapController(private val context: Context,) {
   }
 
   fun testSend() {
-    val jid = firstJid()
-    if (jid == null) {
-      notify("Add a JID first")
-      return
-    }
     val remote = remote()
     if (remote == null) {
       notify("Module inactive")
@@ -571,6 +555,14 @@ class WapController(private val context: Context,) {
     val local = context.getSharedPreferences(Bridge.PREFS, Context.MODE_PRIVATE)
     Thread(
       {
+        val self = Bridge.selfJid(context, remote)
+        val jid = self.getString(Bridge.EXTRA_JID)
+        if (jid == null || jid.isEmpty()) {
+          val err =
+            self.getString(Bridge.EXTRA_ERROR) ?: "Couldn't resolve account JID"
+          main.post { notify(err) }
+          return@Thread
+        }
         val result =
           Bridge.send(
             context,
@@ -590,14 +582,6 @@ class WapController(private val context: Context,) {
       },
       "wap-test-send",
     ).start()
-  }
-
-  private fun firstJid(): String? {
-    for (part in autoSend.jids.split(Regex("[,\\n]"))) {
-      val t = part.trim()
-      if (t.isNotEmpty()) return t
-    }
-    return null
   }
 
   fun parseAndApply(raw: String): String? {

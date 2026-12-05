@@ -1,13 +1,12 @@
 package ari.wap;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
 
 // vector icons drawn from 24dp paths, tinted per call
 final class AppIcons {
@@ -90,58 +89,18 @@ final class AppIcons {
 
   // three nodes with arrows from the middle node to the other two
   static Drawable share (Context ctx, int color) {
-    final int size = dp (ctx, 24);
-    Paint fill = new Paint (Paint.ANTI_ALIAS_FLAG);
-    fill.setColor (color);
-    fill.setStyle (Paint.Style.FILL);
-    Paint stroke = new Paint (Paint.ANTI_ALIAS_FLAG);
-    stroke.setColor (color);
-    stroke.setStyle (Paint.Style.STROKE);
-    stroke.setStrokeWidth (1.6f);
-    stroke.setStrokeCap (Paint.Cap.ROUND);
-    return new Drawable () {
-      @Override
-      public void draw (Canvas c) {
-        Rect b = getBounds ();
-        float scale = Math.min (b.width (), b.height ()) / 24f;
-        c.save ();
-        c.translate (b.left, b.top);
-        c.scale (scale, scale);
-        c.drawCircle (6f, 12f, 2f, fill);
-        c.drawCircle (18f, 6f, 2f, fill);
-        c.drawCircle (18f, 18f, 2f, fill);
-        arrow (c, fill, stroke, 6f, 12f, 18f, 6f);
-        arrow (c, fill, stroke, 6f, 12f, 18f, 18f);
-        c.restore ();
-      }
-
-      @Override
-      public int getIntrinsicWidth () {
-        return size;
-      }
-
-      @Override
-      public int getIntrinsicHeight () {
-        return size;
-      }
-
-      @Override
-      public void setAlpha (int a) {
-        fill.setAlpha (a);
-        stroke.setAlpha (a);
-      }
-
-      @Override
-      public void setColorFilter (ColorFilter cf) {
-        fill.setColorFilter (cf);
-        stroke.setColorFilter (cf);
-      }
-
-      @Override
-      public int getOpacity () {
-        return PixelFormat.TRANSLUCENT;
-      }
-    };
+    Path fill = new Path ();
+    fill.addCircle (6f, 12f, 2f, Path.Direction.CW);
+    fill.addCircle (18f, 6f, 2f, Path.Direction.CW);
+    fill.addCircle (18f, 18f, 2f, Path.Direction.CW);
+    Path stroke = new Path ();
+    arrow (fill, stroke, 6f, 12f, 18f, 6f);
+    arrow (fill, stroke, 6f, 12f, 18f, 18f);
+    ShapeDrawable fillLayer = shape (ctx, fill, color, Paint.Style.FILL);
+    ShapeDrawable strokeLayer = shape (ctx, stroke, color, Paint.Style.STROKE);
+    strokeLayer.getPaint ().setStrokeWidth (1.6f);
+    strokeLayer.getPaint ().setStrokeCap (Paint.Cap.ROUND);
+    return new LayerDrawable (new Drawable[] {fillLayer, strokeLayer});
   }
 
   private static Path gearPath () {
@@ -191,7 +150,7 @@ final class AppIcons {
   }
 
   private static void arrow (
-    Canvas c, Paint fill, Paint stroke, float ax, float ay, float bx, float by
+    Path fill, Path stroke, float ax, float ay, float bx, float by
   ) {
     float dx = bx - ax;
     float dy = by - ay;
@@ -206,60 +165,33 @@ final class AppIcons {
     float baseY = tipY - uy * 3.0f;
     float startX = ax + ux * 2.0f;
     float startY = ay + uy * 2.0f;
-    c.drawLine (startX, startY, baseX, baseY, stroke);
+    stroke.moveTo (startX, startY);
+    stroke.lineTo (baseX, baseY);
     float px = -uy * 1.6f;
     float py = ux * 1.6f;
-    Path head = new Path ();
-    head.moveTo (tipX, tipY);
-    head.lineTo (baseX + px, baseY + py);
-    head.lineTo (baseX - px, baseY - py);
-    head.close ();
-    c.drawPath (head, fill);
+    fill.moveTo (tipX, tipY);
+    fill.lineTo (baseX + px, baseY + py);
+    fill.lineTo (baseX - px, baseY - py);
+    fill.close ();
   }
 
-  // a 24-unit path scaled into whatever bounds the ImageView gives it
+  // a 24-unit path scaled into whatever bounds the icon is given
   static Drawable pathDrawable (Context ctx, Path path, int color) {
-    Paint paint = new Paint (Paint.ANTI_ALIAS_FLAG);
-    paint.setColor (color);
-    final int size = dp (ctx, 24);
-    return new Drawable () {
-      @Override
-      public void draw (Canvas c) {
-        Rect b = getBounds ();
-        float scale = Math.min (b.width (), b.height ()) / 24f;
-        c.save ();
-        c.translate (b.left, b.top);
-        c.scale (scale, scale);
-        c.drawPath (path, paint);
-        c.restore ();
-      }
+    return shape (ctx, path, color, Paint.Style.FILL);
+  }
 
-      // the path has no size of its own, so give the ImageView one
-      @Override
-      public int getIntrinsicWidth () {
-        return size;
-      }
-
-      @Override
-      public int getIntrinsicHeight () {
-        return size;
-      }
-
-      @Override
-      public void setAlpha (int a) {
-        paint.setAlpha (a);
-      }
-
-      @Override
-      public void setColorFilter (ColorFilter cf) {
-        paint.setColorFilter (cf);
-      }
-
-      @Override
-      public int getOpacity () {
-        return PixelFormat.TRANSLUCENT;
-      }
-    };
+  private static ShapeDrawable shape (
+    Context ctx, Path path, int color, Paint.Style style
+  ) {
+    ShapeDrawable d = new ShapeDrawable (new PathShape (path, 24f, 24f));
+    Paint p = d.getPaint ();
+    p.setColor (color);
+    p.setStyle (style);
+    p.setAntiAlias (true);
+    int size = dp (ctx, 24);
+    d.setIntrinsicWidth (size);
+    d.setIntrinsicHeight (size);
+    return d;
   }
 
   private static int dp (Context c, int v) {

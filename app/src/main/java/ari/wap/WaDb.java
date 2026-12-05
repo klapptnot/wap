@@ -6,6 +6,10 @@ import android.database.sqlite.SQLiteException;
 import android.util.Base64;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectStreamClass;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -161,6 +165,60 @@ final class WaDb {
         db.close ();
     }
     return "?";
+  }
+
+  // the account's own JID, from the serialized Me file in the account dir
+  static String selfJid (String session, ClassLoader waLoader) {
+    File me = new File (accountDir (session), "files/me");
+    if (!me.isFile ())
+      return null;
+    ObjectInputStream in = null;
+    try {
+      in = new ObjectInputStream (new FileInputStream (me)) {
+        @Override
+        protected Class<?> resolveClass (ObjectStreamClass desc)
+          throws IOException, ClassNotFoundException {
+          if (waLoader != null) {
+            try {
+              return Class.forName (desc.getName (), false, waLoader);
+            } catch (ClassNotFoundException ignored) {
+              // fall through to the default loader
+            }
+          }
+          return super.resolveClass (desc);
+        }
+      };
+      Object obj = in.readObject ();
+      Field f = obj.getClass ().getDeclaredField ("jabber_id");
+      f.setAccessible (true);
+      Object v = f.get (obj);
+      if (v instanceof String) {
+        String jid = ((String) v).trim ();
+        if (!jid.isEmpty ()) {
+          if (!jid.contains ("@"))
+            jid += "@s.whatsapp.net";
+          return jid;
+        }
+      }
+    } catch (Throwable ignored) {
+      // fall through
+    } finally {
+      if (in != null) {
+        try {
+          in.close ();
+        } catch (IOException ignored) {
+          // ignore
+        }
+      }
+    }
+    return null;
+  }
+
+  private static File accountDir (String session) {
+    Paths p = paths (session);
+    File databases = new File (p.msgstore).getParentFile ();
+    File account = databases == null ? null : databases.getParentFile ();
+    return account == null ? new File ("/data/data/com.whatsapp") : account;
   }
 
   static String query (

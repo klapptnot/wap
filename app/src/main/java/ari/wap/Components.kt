@@ -25,11 +25,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -164,7 +162,11 @@ fun SliderRow(
   unit: String = "",
   onValueChange: (Int) -> Unit,
 ) {
-  var local by remember(value) { mutableFloatStateOf(value.toFloat()) }
+  val state =
+    rememberSliderState(
+      value = value.toFloat(),
+      trackRange = range.first.toFloat()..range.last.toFloat(),
+    )
   Column(Modifier.fillMaxWidth()) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {
@@ -178,16 +180,15 @@ fun SliderRow(
         }
       }
       Text(
-        "${local.roundToInt()}$unit",
+        "${state.value.roundToInt()}$unit",
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
       )
     }
     Slider(
-      value = local,
-      onValueChange = { local = it },
-      onValueChangeFinished = { onValueChange(local.roundToInt()) },
-      valueRange = range.first.toFloat()..range.last.toFloat(),
+      state = state,
+      onValueChange = { state.value = it },
+      onValueChangeFinished = { onValueChange(state.value.roundToInt()) },
     )
   }
 }

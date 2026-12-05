@@ -136,33 +136,25 @@ public class BridgeProvider
   private static boolean boolExtra (Bundle extras, String key, boolean def) {
     if (extras == null)
       return def;
-    Object v = extras.get (key);
-    if (v instanceof Boolean)
-      return (Boolean) v;
-    if (v instanceof Number)
-      return ((Number) v).intValue () != 0;
-    if (v instanceof String)
-      return Boolean.parseBoolean (((String) v).trim ());
-    return def;
+    String s = extras.getString (key);
+    if (s != null)
+      return Boolean.parseBoolean (s.trim ());
+    return extras.getBoolean (key, def);
   }
 
   // MCP tools pass numbers as strings, so accept either form
   private static int intExtra (Bundle extras, String key, int def) {
     if (extras == null)
       return def;
-    Object v = extras.get (key);
-    if (v instanceof Integer)
-      return (Integer) v;
-    if (v instanceof Number)
-      return ((Number) v).intValue ();
-    if (v instanceof String) {
+    String s = extras.getString (key);
+    if (s != null) {
       try {
-        return Integer.parseInt (((String) v).trim ());
+        return Integer.parseInt (s.trim ());
       } catch (NumberFormatException ignored) {
         return def;
       }
     }
-    return def;
+    return extras.getInt (key, def);
   }
 
   private boolean allowedCaller (SharedPreferences remote) {

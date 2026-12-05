@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ResultReceiver;
 import android.util.Log;
+import androidx.core.content.IntentCompat;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 import java.lang.reflect.Field;
@@ -240,6 +241,7 @@ public class Hook extends XposedModule {
     filter.addAction (Bridge.ACTION_SEND_MEDIA);
     filter.addAction (Bridge.ACTION_SEND_TEXT);
     filter.addAction (Bridge.ACTION_SESSIONS);
+    filter.addAction (Bridge.ACTION_SELF_JID);
     BroadcastReceiver receiver = new BroadcastReceiver () {
       @Override
       public void onReceive (Context context, Intent intent) {
@@ -266,6 +268,8 @@ public class Hook extends XposedModule {
           handleBridgeSendText (intent);
         } else if (Bridge.ACTION_SESSIONS.equals (intent.getAction ())) {
           handleBridgeSessions (intent);
+        } else if (Bridge.ACTION_SELF_JID.equals (intent.getAction ())) {
+          handleBridgeSelfJid (intent);
         } else {
           handleBridgeQuery (intent);
         }
@@ -542,6 +546,37 @@ public class Hook extends XposedModule {
     }, "wap-sessions").start ();
   }
 
+  private void handleBridgeSelfJid (Intent intent) {
+    SharedPreferences p = getRemotePreferences ("config");
+    ResultReceiver result = resultReceiver (intent);
+    if (result == null)
+      return;
+    final String session = p.getString (Bridge.KEY_SESSION, "");
+    new Thread (() -> {
+      Bundle out = new Bundle ();
+      try {
+        String jid = WaDb.selfJid (session, appClassLoader);
+        if (jid == null || jid.isEmpty ()) {
+          out.putString (Bridge.EXTRA_ERROR, "no account jid");
+          result.send (1, out);
+          return;
+        }
+        out.putString (Bridge.EXTRA_JID, jid);
+        result.send (0, out);
+        report ("bridge: self jid ok", 1);
+      } catch (Throwable t) {
+        out.putString (
+          Bridge.EXTRA_ERROR,
+          t.getClass ().getSimpleName () + ": " + t.getMessage ()
+        );
+        result.send (1, out);
+        report (
+          "bridge: self jid failed, " + t.getClass ().getSimpleName (), 2
+        );
+      }
+    }, "wap-self-jid").start ();
+  }
+
   // the sender of a broadcast; getSentFromUid is public on API 34+ and is the
   // only reliable sender identity available to a receiver
   private static int sentFromUid (BroadcastReceiver receiver) {
@@ -569,11 +604,8 @@ public class Hook extends XposedModule {
   }
 
   private static ResultReceiver resultReceiver (Intent intent) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      return intent
-        .getParcelableExtra (Bridge.EXTRA_RESULT, ResultReceiver.class);
-    }
-    return intent.getParcelableExtra (Bridge.EXTRA_RESULT);
+    return IntentCompat
+      .getParcelableExtra (intent, Bridge.EXTRA_RESULT, ResultReceiver.class);
   }
 
   // sends every enum member as NAME:index:persists

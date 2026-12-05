@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 
 // shared keys and caller checks for the bridge
 final class AutoSend {
-  static final String KEY_JIDS = "autosend_jids";
   static final String KEY_MAX_LEN = "autosend_max_len";
   static final String KEY_BROADCAST_ENABLED = "broadcast_enabled";
   static final String KEY_BROADCAST_HANDLERS = "broadcast_handlers";

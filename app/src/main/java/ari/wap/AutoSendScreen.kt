@@ -3,9 +3,9 @@ package ari.wap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
@@ -13,7 +13,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +38,29 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
     item {
       RowGroup {
         row { shape ->
+          FieldCard(
+            "Test send",
+            "Sends to this account's own chat",
+            shape,
+          ) {
+            Row(
+              horizontalArrangement =
+                Arrangement.spacedBy(
+                  Dimens.InlineSpacing,
+                ),
+            ) {
+              Button(
+                onClick = { controller.testSend() },
+                modifier = Modifier.weight(1f),
+              ) { Text("Test send") }
+              OutlinedButton(
+                onClick = onOpenApi,
+                modifier = Modifier.weight(1f),
+              ) { Text("API reference") }
+            }
+          }
+        }
+        row { shape ->
           SliderCard(
             "Max text length",
             "Longer messages are rejected",
@@ -47,22 +69,6 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
             unit = " chars",
             shape = shape,
           ) { controller.setMaxLen(it) }
-        }
-        row { shape ->
-          FieldCard(
-            "Test JID",
-            "JID used by the Test send button",
-            shape,
-          ) {
-            TextFieldRow(
-              "",
-              controller.autoSend.jids,
-              { controller.setJids(it) },
-              placeholder = "JID",
-              singleLine = false,
-              minLines = 4,
-            )
-          }
         }
       }
     }
@@ -131,24 +137,6 @@ fun AutoSendScreen(controller: WapController, onOpenApi: () -> Unit) {
               onClick = { controller.requestOverlayPermission() },
               modifier = Modifier.weight(1f),
             ) { Text("Allow background launch") }
-          }
-        }
-      }
-    }
-
-    item { SectionTitle("Try it") }
-    item {
-      RowGroup {
-        row { shape ->
-          ButtonsCard(shape) {
-            Button(
-              onClick = { controller.testSend() },
-              modifier = Modifier.weight(1f),
-            ) { Text("Test send") }
-            OutlinedButton(
-              onClick = onOpenApi,
-              modifier = Modifier.weight(1f),
-            ) { Text("API reference") }
           }
         }
       }

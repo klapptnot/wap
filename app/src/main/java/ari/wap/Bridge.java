@@ -27,6 +27,7 @@ final class Bridge {
   static final String ACTION_SEND_MEDIA = "ari.wap.SEND_MEDIA";
   static final String ACTION_SEND_TEXT = "ari.wap.SEND_TEXT";
   static final String ACTION_SESSIONS = "ari.wap.SESSIONS";
+  static final String ACTION_SELF_JID = "ari.wap.SELF_JID";
   static final String ACTION_READY = "ari.wap.READY";
   static final String ACTION_INCOMING = "ari.wap.INCOMING";
   static final String ACTION_MESSAGE = "ari.wap.MESSAGE";
@@ -198,6 +199,30 @@ final class Bridge {
       return out;
     }
     out.putString (EXTRA_JSON, json);
+    return out;
+  }
+
+  // the account's own JID, used by the test send
+  static Bundle selfJid (Context ctx, SharedPreferences remote) {
+    Bundle out = new Bundle ();
+    ensureReady (ctx, remote);
+    Intent intent = new Intent (ACTION_SELF_JID).setPackage ("com.whatsapp");
+    Bundle data = ask (ctx, intent, timeout (remote));
+    if (data == null) {
+      out.putString (EXTRA_ERROR, "hook did not answer");
+      return out;
+    }
+    String err = data.getString (EXTRA_ERROR);
+    if (err != null) {
+      out.putString (EXTRA_ERROR, err);
+      return out;
+    }
+    String jid = data.getString (EXTRA_JID);
+    if (jid == null || jid.isEmpty ()) {
+      out.putString (EXTRA_ERROR, "empty reply");
+      return out;
+    }
+    out.putString (EXTRA_JID, jid);
     return out;
   }
 
