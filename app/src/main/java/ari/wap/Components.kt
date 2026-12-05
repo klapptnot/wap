@@ -24,17 +24,25 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
@@ -300,56 +308,76 @@ fun InfoCard(
   }
 }
 
+// flags are dimmed, placeholders you must replace are highlighted
+private val CommandToken =
+  Regex("""--extra|--method|TOKEN|MESSAGE_ID|content://\.\.\.""")
+
+@Composable
+private fun styleCommand(code: String): AnnotatedString {
+  val flag = MaterialTheme.colorScheme.outline
+  val placeholder = MaterialTheme.colorScheme.tertiary
+  return remember(code, flag, placeholder) {
+    // one flag per line when displayed; the copied text stays a single line
+    val pretty =
+      code
+        .replace(" --method ", " \\\n  --method ")
+        .replace(" --extra ", " \\\n  --extra ")
+    buildAnnotatedString {
+      var last = 0
+      for (m in CommandToken.findAll(pretty)) {
+        append(pretty.substring(last, m.range.first))
+        val color = if (m.value.startsWith("--")) flag else placeholder
+        withStyle(SpanStyle(color = color)) { append(m.value) }
+        last = m.range.last + 1
+      }
+      append(pretty.substring(last))
+    }
+  }
+}
+
 @Composable
 fun CodeCard(title: String, code: String) {
   val context = LocalContext.current
-  WapCard {
+  var copied by remember { mutableStateOf(false) }
+  LaunchedEffect(copied) {
+    if (copied) {
+      delay(1500)
+      copied = false
+    }
+  }
+  WapCard(
+    onClick = {
+      val cm =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      cm.setPrimaryClip(ClipData.newPlainText(title, code))
+      copied = true
+    },
+  ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
         title,
         style = MaterialTheme.typography.titleSmallEmphasized,
         modifier = Modifier.weight(1f),
       )
-      TextButton(
-        onClick = {
-          val cm =
-            context.getSystemService(
-              Context.CLIPBOARD_SERVICE,
-            ) as ClipboardManager
-          cm.setPrimaryClip(ClipData.newPlainText(title, code))
-        },
-      ) {
-        Text("Copy")
-      }
+      Text(
+        if (copied) "Copied" else "Tap to copy",
+        style = MaterialTheme.typography.labelMedium,
+        color =
+          if (copied) {
+            MaterialTheme.colorScheme.primary
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+      )
     }
     Text(
-      code,
+      styleCommand(code),
       style =
         MaterialTheme.typography.bodySmall.copy(
           fontFamily = FontFamily.Monospace,
         ),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.fillMaxWidth().padding(top = Dimens.XsPadding),
-    )
-  }
-}
-
-@Composable
-fun DocCard(name: String, description: String) {
-  WapCard {
-    Text(
-      name,
-      style =
-        MaterialTheme.typography.titleSmall.copy(
-          fontFamily = FontFamily.Monospace,
-        ),
-      color = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-      description,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(top = Dimens.XxsPadding),
+      modifier = Modifier.fillMaxWidth().padding(top = Dimens.InlineSpacing),
     )
   }
 }
