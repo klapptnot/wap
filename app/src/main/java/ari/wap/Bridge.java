@@ -55,6 +55,7 @@ final class Bridge {
   static final String EXTRA_REACT = "ari.wap.REACT_JSON";
   static final String EXTRA_STATUS = "ari.wap.STATUS_JSON";
   static final String EXTRA_SESSION = "ari.wap.SESSION";
+  static final String EXTRA_CALLER = "ari.wap.CALLER";
   static final String EXTRA_ERROR = "ari.wap.ERROR";
 
   static final String KEY_TTL = "bridge_ttl_minutes";
@@ -328,7 +329,8 @@ final class Bridge {
     SharedPreferences remote,
     SharedPreferences local,
     String token,
-    String id
+    String id,
+    String caller
   ) {
     Bundle out = new Bundle ();
     if (token == null || token.isEmpty ()) {
@@ -349,7 +351,8 @@ final class Bridge {
     Intent intent = new Intent (ACTION_MEDIA)
                       .setPackage ("com.whatsapp")
                       .putExtra (EXTRA_JID, e.jid)
-                      .putExtra (EXTRA_ID, id);
+                      .putExtra (EXTRA_ID, id)
+                      .putExtra (EXTRA_CALLER, caller);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");

@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -382,6 +383,7 @@ public class Hook extends XposedModule {
       return;
     String jid = intent.getStringExtra (Bridge.EXTRA_JID);
     String id = intent.getStringExtra (Bridge.EXTRA_ID);
+    final String caller = intent.getStringExtra (Bridge.EXTRA_CALLER);
     final String session = sessionFor (intent, p);
     if (jid == null || jid.isEmpty () || id == null || id.isEmpty ()) {
       Bundle out = new Bundle ();
@@ -392,7 +394,8 @@ public class Hook extends XposedModule {
     new Thread (() -> {
       Bundle out = new Bundle ();
       try {
-        String json = WaDb.mediaPath (jid, id, session);
+        String json = WaDb.mediaPath (jid, id, session, appClassLoader);
+        grantMediaUri (json, caller);
         out.putString (Bridge.EXTRA_MEDIA, json);
         result.send (0, out);
         report ("bridge: media ok", 1);
@@ -405,6 +408,24 @@ public class Hook extends XposedModule {
         report ("bridge: media failed, " + t.getClass ().getSimpleName (), 2);
       }
     }, "wap-media").start ();
+  }
+
+  // let the calling app open the media provider URI the hook just registered
+  private void grantMediaUri (String json, String caller) {
+    if (caller == null || caller.isEmpty ())
+      return;
+    try {
+      String uri = new JSONObject (json).optString ("uri", "");
+      if (uri.isEmpty ())
+        return;
+      Context ctx = appContext ();
+      if (ctx != null)
+        ctx.grantUriPermission (
+          caller, Uri.parse (uri), Intent.FLAG_GRANT_READ_URI_PERMISSION
+        );
+    } catch (Throwable ignored) {
+      // the path is still returned; the grant is best-effort
+    }
   }
 
   private void handleBridgeReact (Intent intent) {

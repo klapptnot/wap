@@ -83,7 +83,7 @@ public class BridgeProvider
     if ("media".equals (method)) {
       String token = extras == null ? null : extras.getString ("token");
       String id = extras == null ? null : extras.getString ("id");
-      return Bridge.media (ctx, remote, local, token, id);
+      return Bridge.media (ctx, remote, local, token, id, callerPackage ());
     }
     if ("react".equals (method)) {
       String token = extras == null ? null : extras.getString ("token");
@@ -160,6 +160,17 @@ public class BridgeProvider
       }
     }
     return extras.getInt (key, def);
+  }
+
+  // package of the app that called the bridge, so the hook can grant it read
+  // access to the media provider URI
+  private String callerPackage () {
+    Context ctx = getContext ();
+    if (ctx == null)
+      return null;
+    String[] pkgs =
+      ctx.getPackageManager ().getPackagesForUid (Binder.getCallingUid ());
+    return pkgs != null && pkgs.length > 0 ? pkgs[0] : null;
   }
 
   private boolean allowedCaller (SharedPreferences remote) {

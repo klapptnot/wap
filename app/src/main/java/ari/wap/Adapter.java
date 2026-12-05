@@ -4,6 +4,7 @@ import android.content.Context;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -129,6 +130,13 @@ final class Adapter {
       n.mLocator,
       int.class
     ));
+    out.add (checkMethod (
+      cl,
+      "Service locator impl A02",
+      n.serviceLocatorImpl,
+      n.mServiceGet,
+      int.class
+    ));
     out.add (checkClass (cl, "App component", n.appComponent));
     out.add (checkMethod (
       cl, "App component get", n.appComponent, n.mComponentGet, Context.class
@@ -153,6 +161,17 @@ final class Adapter {
       int.class,
       classOrNull (cl, n.componentInterface),
       Object.class
+    ));
+    out.add (checkClass (cl, "Media store", n.mediaStore));
+    out.add (checkMethod (
+      cl,
+      "Media store A01",
+      n.mediaStore,
+      n.mMediaRegister,
+      String.class,
+      String.class,
+      String.class,
+      String.class
     ));
     out.add (checkClass (cl, "JID", n.jid));
     out.add (checkClass (cl, "JID parser", n.jidParser));
@@ -500,6 +519,31 @@ final class Adapter {
         n.mReaction, cls (n.fMessage, cl), String.class, boolean.class
       )
       .invoke (sender, msg, emoji, false);
+  }
+
+  // Registers a file with WhatsApp's media provider and returns its content
+  // URI. The provider serves content://<authority>/item/<uuid> by looking the
+  // uuid up in the shared_media_ids store, so the file has to be inserted
+  // first.
+  static String mediaUri (ClassLoader cl, String path, String mime, String name)
+    throws Exception {
+    Names n = names ();
+    Object store = cls (n.serviceLocatorImpl, cl)
+                     .getMethod (n.mServiceGet, int.class)
+                     .invoke (null, n.idMediaStore);
+    if (store == null)
+      throw new Exception ("media store unavailable");
+    String uuid = UUID.randomUUID ().toString ();
+    Method insert = cls (n.mediaStore, cl)
+                      .getMethod (
+                        n.mMediaRegister,
+                        String.class,
+                        String.class,
+                        String.class,
+                        String.class
+                      );
+    invoke (insert, store, uuid, path, mime, name);
+    return "content://" + n.mediaAuthority + "/item/" + uuid;
   }
 
   static String sendMedia (

@@ -101,7 +101,27 @@ private val Sections =
               | "bad phone"
               | "hook did not answer"
               | "empty reply"
-              | "bad hook reply";
+              | "bad hook reply"
+              // hook-side errors, passed through as-is
+              | "contact databases unavailable"
+              | "chat not found"
+              | "chat jid not found"
+              | "message schema mismatch"
+              | "message not found"
+              | "media not found"
+              | "media not downloaded"
+              | "missing emoji"
+              | "bad jid"
+              | "no classloader"
+              | "media store unavailable"
+              | "image sender unavailable"
+              | "media sender unavailable"
+              | "reaction sender unavailable"
+              | "text sender unavailable"
+              | "missing jid or id"
+              | "missing jid, id or emoji"
+              | "missing jid or attachment"
+              | "missing jid or text";
             """.trimIndent(),
           ),
         ),
@@ -320,10 +340,10 @@ private val Sections =
             """
             type MediaReply = {
               path: string;
-              mime: string;
+              mime?: string;
               size: number;
-              filename: string;
-              data?: string; // base64, only for files up to 256 KiB
+              filename?: string;
+              uri?: string; // content://com.whatsapp.provider.media/item/...
             };
             """.trimIndent(),
           ),
@@ -426,6 +446,7 @@ private val Sections =
             type Broadcast = {
               name: string;
               token: string; // pass it to send to reply
+              // same Message shape, but sender is { jid, name } here
               message: Message[];
             };
             """.trimIndent(),

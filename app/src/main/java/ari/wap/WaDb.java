@@ -3,7 +3,7 @@ package ari.wap;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
-import android.util.Base64;
+import android.os.Environment;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -324,9 +324,36 @@ final class WaDb {
     }
   }
 
+  // WhatsApp keeps media under the account's external media dir or its internal
+  // files dir; the DB stores a path relative to one of them.
+  private static String resolveMediaPath (Paths p, String path) {
+    if (path.startsWith ("/"))
+      return path;
+    File account = new File (p.msgstore).getParentFile ().getParentFile ();
+    File external = new File (
+      Environment.getExternalStorageDirectory (),
+      "Android/media/com.whatsapp/WhatsApp/accounts/" + account.getName ()
+    );
+    File[] roots = {external, new File (account, "files")};
+    for (File root : roots) {
+      File f = new File (root, path);
+      if (f.isFile ())
+        return f.getAbsolutePath ();
+      // some versions store "Media/...", others drop the prefix
+      if (path.startsWith ("Media/")) {
+        File alt = new File (root, path.substring ("Media/".length ()));
+        if (alt.isFile ())
+          return alt.getAbsolutePath ();
+      }
+    }
+    // keep the old internal guess so the caller still gets a path
+    return new File (new File (account, "files"), path).getAbsolutePath ();
+  }
+
   // resolves a message key to its media file, for the media bridge method
-  static String mediaPath (String jid, String id, String session)
-    throws Exception {
+  static String mediaPath (
+    String jid, String id, String session, ClassLoader cl
+  ) throws Exception {
     SQLiteDatabase db = null;
     Cursor c = null;
     try {
@@ -354,35 +381,25 @@ final class WaDb {
       String path = c.getString (0);
       if (path == null || path.isEmpty ())
         throw new Exception ("media not downloaded");
-      if (!path.startsWith ("/")) {
-        File msg = new File (p.msgstore);
-        File files = new File (msg.getParentFile ().getParentFile (), "files");
-        File resolved = new File (files, path);
-        // some versions store "Media/...", others drop the prefix
-        if (!resolved.isFile () && path.startsWith ("Media/")) {
-          File alt = new File (files, path.substring ("Media/".length ()));
-          if (alt.isFile ())
-            resolved = alt;
-        }
-        path = resolved.getAbsolutePath ();
-      }
+      path = resolveMediaPath (p, path);
       long size = c.getLong (2);
       if (size <= 0)
         size = c.getLong (3);
+      String name = c.getString (4);
       String mime = c.getString (1);
       if (mime == null || mime.isEmpty ())
-        mime = mimeFromName (c.getString (4));
+        mime = mimeFromName (name);
       JSONObject out = new JSONObject ()
                          .put ("path", path)
                          .put ("mime", mime)
                          .put ("size", size)
-                         .put ("filename", c.getString (4));
-      // small files travel inline so the caller does not need root to read them
-      if (size > 0 && size <= 256 * 1024) {
-        byte[] bytes = readFile (path);
-        if (bytes != null) {
-          out.put ("data", Base64.encodeToString (bytes, Base64.NO_WRAP));
-        }
+                         .put ("filename", name);
+      // hand back a WhatsApp media-provider URI so callers can open the file
+      // through the content resolver instead of reading the path directly
+      try {
+        out.put ("uri", Adapter.mediaUri (cl, path, mime, name));
+      } catch (Throwable ignored) {
+        // best-effort: the path is still usable
       }
       return out.toString ();
     } finally {
@@ -657,32 +674,6 @@ final class WaDb {
         db.close ();
     }
     return null;
-  }
-
-  private static byte[] readFile (String path) {
-    FileInputStream in = null;
-    try {
-      File f = new File (path);
-      if (!f.isFile () || f.length () > 256 * 1024)
-        return null;
-      in = new FileInputStream (f);
-      byte[] buf = new byte[(int) f.length ()];
-      int off = 0;
-      while (off < buf.length) {
-        int n = in.read (buf, off, buf.length - off);
-        if (n < 0)
-          break;
-        off += n;
-      }
-      return off == buf.length ? buf : null;
-    } catch (Throwable ignored) {
-      return null;
-    } finally {
-      if (in != null)
-        try {
-          in.close ();
-        } catch (Throwable ignored) {}
-    }
   }
 
   private static Set<String> parseTypes (String types) {

@@ -29,6 +29,8 @@ final class Names {
   final String componentInterface; // X.05l
   final String mainFactory;        // X.5Yn
   final String mediaFactory;       // X.7XM
+  final String mediaStore;         // X.GO4 (shared_media_ids store)
+  final String mediaAuthority;     // com.whatsapp.provider.media
   final String jid;                // X.0CA
   final String jidParser;          // X.0CI
   final String messageKey;         // X.1Ye
@@ -55,20 +57,22 @@ final class Names {
   final String featureFlagEnum;    // X.14T
 
   // ---- methods ----
-  final String mLocator;      // A00
-  final String mUnwrap;       // A00 (was A04)
-  final String mJidParse;     // A01
-  final String mReaction;     // A02
-  final String mImageSend;    // A01 (was A02)
-  final String mDocSend;      // A00
-  final String mTextSend;     // A01
-  final String mQuoteLoad;    // A00
-  final String mQuoteBuild;   // A00
-  final String mSend;         // A03
-  final String mMessageLoad;  // A0Z
-  final String mFeatureFlag;  // BPl
-  final String mTextSet;      // A0g
-  final String mComponentGet; // get
+  final String mLocator;       // A00
+  final String mUnwrap;        // A00 (was A04)
+  final String mJidParse;      // A01
+  final String mReaction;      // A02
+  final String mImageSend;     // A01 (was A02)
+  final String mDocSend;       // A00
+  final String mTextSend;      // A01
+  final String mQuoteLoad;     // A00
+  final String mQuoteBuild;    // A00
+  final String mSend;          // A03
+  final String mMessageLoad;   // A0Z
+  final String mFeatureFlag;   // BPl
+  final String mTextSet;       // A0g
+  final String mComponentGet;  // get
+  final String mServiceGet;    // A02 (service locator -> Object)
+  final String mMediaRegister; // A01 (store insert)
 
   // ---- fields ----
   final String fFromMe;         // A0Y
@@ -84,6 +88,7 @@ final class Names {
   final int idDocument;    // 0x14051
   final int idQuoteLoader; // 0x10366
   final int idText;        // 0x107e1
+  final int idMediaStore;  // 0x14326
 
   // ---- shapes ----
   final int imageSendParams; // 19
@@ -134,6 +139,8 @@ final class Names {
     componentInterface = b.componentInterface;
     mainFactory = b.mainFactory;
     mediaFactory = b.mediaFactory;
+    mediaStore = b.mediaStore;
+    mediaAuthority = b.mediaAuthority;
     jid = b.jid;
     jidParser = b.jidParser;
     messageKey = b.messageKey;
@@ -172,6 +179,8 @@ final class Names {
     mFeatureFlag = b.mFeatureFlag;
     mTextSet = b.mTextSet;
     mComponentGet = b.mComponentGet;
+    mServiceGet = b.mServiceGet;
+    mMediaRegister = b.mMediaRegister;
     fFromMe = b.fFromMe;
     fSenderJid = b.fSenderJid;
     fType = b.fType;
@@ -183,6 +192,7 @@ final class Names {
     idDocument = b.idDocument;
     idQuoteLoader = b.idQuoteLoader;
     idText = b.idText;
+    idMediaStore = b.idMediaStore;
     imageSendParams = b.imageSendParams;
     docSendParams = b.docSendParams;
     textSendParams = b.textSendParams;
@@ -224,6 +234,7 @@ final class Names {
 
     String serviceLocator, providerWrapper, serviceLocatorImpl;
     String appComponent, componentInterface, mainFactory, mediaFactory;
+    String mediaStore, mediaAuthority;
     String jid, jidParser, messageKey, fMessage, textFMessage;
     String textMessage;
     String reactionSender, imageSender, documentSender;
@@ -234,8 +245,10 @@ final class Names {
     String mLocator, mUnwrap, mJidParse, mReaction, mImageSend, mDocSend;
     String mTextSend, mQuoteLoad, mQuoteBuild, mSend, mMessageLoad;
     String mFeatureFlag, mTextSet, mComponentGet;
+    String mServiceGet, mMediaRegister;
     String fFromMe, fSenderJid, fType, fTimestamp, fRowId, fQualityDefault;
     int idReaction, idImage, idDocument, idQuoteLoader, idText;
+    int idMediaStore;
     int imageSendParams, docSendParams, textSendParams;
     int docQuoted, docCaption, docRecipients, docEmptyList;
     int docMediaCount, docViewOnce, docFalse;
@@ -275,6 +288,14 @@ final class Names {
     }
     Builder mediaFactory (String v) {
       mediaFactory = v;
+      return this;
+    }
+    Builder mediaStore (String v) {
+      mediaStore = v;
+      return this;
+    }
+    Builder mediaAuthority (String v) {
+      mediaAuthority = v;
       return this;
     }
     Builder jid (String v) {
@@ -429,6 +450,14 @@ final class Names {
       mComponentGet = v;
       return this;
     }
+    Builder mServiceGet (String v) {
+      mServiceGet = v;
+      return this;
+    }
+    Builder mMediaRegister (String v) {
+      mMediaRegister = v;
+      return this;
+    }
     Builder fFromMe (String v) {
       fFromMe = v;
       return this;
@@ -471,6 +500,10 @@ final class Names {
     }
     Builder idText (int v) {
       idText = v;
+      return this;
+    }
+    Builder idMediaStore (int v) {
+      idMediaStore = v;
       return this;
     }
     Builder imageSendParams (int v) {
@@ -646,6 +679,8 @@ final class Names {
       .componentInterface ("X.05k")
       .mainFactory ("X.8fl")
       .mediaFactory ("X.AiI")
+      .mediaStore ("X.EAH")
+      .mediaAuthority ("com.whatsapp.provider.media")
       .jid ("X.0CG")
       .jidParser ("X.0CO")
       .messageKey ("X.1Ye")
@@ -684,6 +719,8 @@ final class Names {
       .mFeatureFlag ("BOU")
       .mTextSet ("A0g")
       .mComponentGet ("get")
+      .mServiceGet ("A02")
+      .mMediaRegister ("A01")
       .fFromMe ("A0Y")
       .fSenderJid ("A0h")
       .fType ("A05")
@@ -695,6 +732,7 @@ final class Names {
       .idDocument (0x18092)
       .idQuoteLoader (0x146e3)
       .idText (0x1471f)
+      .idMediaStore (0x182c4)
       .imageSendParams (19)
       .docSendParams (19)
       .textSendParams (24)
@@ -740,6 +778,8 @@ final class Names {
       .componentInterface ("X.05l")
       .mainFactory ("X.5Yn")
       .mediaFactory ("X.7XM")
+      .mediaStore ("X.GO4")
+      .mediaAuthority ("com.whatsapp.provider.media")
       .jid ("X.0CA")
       .jidParser ("X.0CI")
       .messageKey ("X.1Ye")
@@ -778,6 +818,8 @@ final class Names {
       .mFeatureFlag ("BPl")
       .mTextSet ("A0g")
       .mComponentGet ("get")
+      .mServiceGet ("A02")
+      .mMediaRegister ("A01")
       .fFromMe ("A0Y")
       .fSenderJid ("A0h")
       .fType ("A05")
@@ -789,6 +831,7 @@ final class Names {
       .idDocument (0x14051)
       .idQuoteLoader (0x10366)
       .idText (0x107e1)
+      .idMediaStore (0x14326)
       .imageSendParams (19)
       .docSendParams (23)
       .textSendParams (24)
