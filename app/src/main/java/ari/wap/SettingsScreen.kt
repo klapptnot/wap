@@ -17,7 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
 @Composable
-fun SettingsScreen(controller: WapController) {
+fun SettingsScreen(controller: WapController, onAbout: () -> Unit) {
   val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -265,10 +265,11 @@ fun SettingsScreen(controller: WapController) {
     item {
       RowGroup {
         row { shape ->
-          InfoCard(
-            "WAP",
-            "Xposed module for WhatsApp. UI built with Jetpack Compose Material 3 Expressive.",
-            shape,
+          NavCard(
+            "About WAP",
+            "Version, GitHub, licenses and AI disclosure",
+            shape = shape,
+            onClick = onAbout,
           )
         }
       }

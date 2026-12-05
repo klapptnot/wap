@@ -43,6 +43,7 @@ enum class Route(val title: String, val navLabel: String, val tab: Boolean,) {
   Status("Status", "Status", false),
   Permissions("API permissions", "Permissions", false),
   ApiReference("API reference", "API", false),
+  About("About", "About", false),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,7 +126,10 @@ fun WapApp(controller: WapController) {
             }
 
             Route.Settings -> {
-              SettingsScreen(controller)
+              SettingsScreen(controller) {
+                backRoute = Route.Settings.name
+                route = Route.About.name
+              }
             }
 
             Route.Status -> {
@@ -138,6 +142,10 @@ fun WapApp(controller: WapController) {
 
             Route.ApiReference -> {
               ApiReferenceScreen()
+            }
+
+            Route.About -> {
+              AboutScreen()
             }
           }
           WapBottomBar(
