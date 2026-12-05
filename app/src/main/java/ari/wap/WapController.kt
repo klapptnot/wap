@@ -10,6 +10,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -21,8 +22,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class LogLine(val text: String, val kind: Int,)
 
@@ -30,7 +31,6 @@ data class UiMessage(val id: Long, val text: String,)
 
 data class WapSettings(
   val hookEnabled: Boolean = true,
-  val smali: String = WapController.DEF_SMALI,
   val logMax: Int = Settings.DEF_LOG_MAX,
   val logChars: Int = Settings.DEF_LOG_CHARS,
   val bridgeTtl: Int = Bridge.DEF_TTL,
@@ -57,6 +57,25 @@ data class AppEntry(val packageName: String, val label: String, val allowed: Boo
 
 data class FeatureEntry(val name: String, val index: Int, val persists: Boolean,)
 
+data class StatusCheck(val name: String, val found: Boolean, val detail: String,)
+
+data class ContactResult(
+  val name: String,
+  val token: String,
+  val group: Boolean,
+  val business: Boolean,
+  val hasChat: Boolean,
+)
+
+data class MappingStatus(
+  val version: String,
+  val mapping: String,
+  val exact: Boolean,
+  val featureFlag: String,
+  val featureFlagDynamic: Boolean,
+  val defaultSmali: String,
+)
+
 enum class ThemeMode(val key: String, val label: String,) {
   System("system", "System"),
   Light("light", "Light"),
@@ -64,20 +83,11 @@ enum class ThemeMode(val key: String, val label: String,) {
   Amoled("amoled", "AMOLED"),
 }
 
-sealed interface DexSearch {
-  data class Found(val smali: String,) : DexSearch
-
-  data class Failed(val message: String,) : DexSearch
-}
-
 class WapController(private val context: Context,) {
   companion object {
     const val GROUP = "config"
     const val UI_PREFS = "ui"
-    const val DEF_SMALI = "LX/0qQ;->Bpu(LX/18H;)Z"
 
-    private val SMALI =
-      Pattern.compile("^L([^;\\s]+);->([^\\s(]+)\\(([^)]*)\\)(\\S+)$")
     private const val WHATSAPP = "com.whatsapp"
     private const val LSPOSED_CODE = "5776733"
   }
@@ -116,6 +126,19 @@ class WapController(private val context: Context,) {
   var apps by mutableStateOf<List<AppEntry>>(emptyList())
     private set
   var allowedPackages by mutableStateOf<Set<String>>(emptySet())
+    private set
+
+  var statusChecks by mutableStateOf<List<StatusCheck>>(emptyList())
+    private set
+  var testSession by mutableStateOf("")
+    private set
+  var testQuery by mutableStateOf("")
+    private set
+  var testResult by mutableStateOf("")
+    private set
+  var contactResults by mutableStateOf<List<ContactResult>>(emptyList())
+    private set
+  var mapping by mutableStateOf<MappingStatus?>(null)
     private set
 
   var rootAvailable by mutableStateOf(false)
@@ -174,6 +197,17 @@ class WapController(private val context: Context,) {
     message = UiMessage(System.nanoTime(), text)
   }
 
+  // data for the future StatusScreen: which mapping is in use and whether the
+  // feature-flag method was found statically or by the Dex search
+  fun mappingStatus(): String {
+    try {
+      val pi = context.packageManager.getPackageInfo(WHATSAPP, 0)
+      Adapter.setVersion(pi.versionName)
+    } catch (_: Throwable) {
+    }
+    return Adapter.statusJson()
+  }
+
   fun clearLog() {
     logLines.clear()
   }
@@ -214,7 +248,6 @@ class WapController(private val context: Context,) {
     settings =
       WapSettings(
         hookEnabled = p.getBoolean("enabled", true),
-        smali = p.getString("smali", DEF_SMALI) ?: DEF_SMALI,
         logMax =
           Settings.getInt(
             p,
@@ -434,11 +467,6 @@ class WapController(private val context: Context,) {
     settings = settings.copy(hookEnabled = v)
   }
 
-  fun setSmali(v: String) {
-    writeString("smali", v)
-    settings = settings.copy(smali = v)
-  }
-
   fun setLogMax(v: Int) {
     writeInt(Settings.KEY_LOG_MAX, v)
     settings = settings.copy(logMax = v)
@@ -596,95 +624,268 @@ class WapController(private val context: Context,) {
     ).start()
   }
 
-  fun parseAndApply(raw: String): String? {
-    val m = SMALI.matcher(raw.trim())
-    if (!m.matches()) return "Couldn't parse smali"
-    val clsName = m.group(1)!!.replace('/', '.')
-    val methodName = m.group(2)!!
-    val params = splitParams(m.group(3)!!)
-    val pclsName =
-      if (params.size == 1) {
-        val p = params[0]
-        if (p.length > 2 && p.startsWith("L") && p.endsWith(";")) {
-          p.substring(1, p.length - 1).replace('/', '.')
-        } else {
-          null
-        }
-      } else {
-        null
-      }
-    if (pclsName == null) return "Needs exactly one object parameter"
-    val s = service ?: return "Module inactive, not saved"
-    s
-      .getRemotePreferences(GROUP)
-      .edit()
-      .putString("class", clsName)
-      .putString("pclass", pclsName)
-      .putString("method", methodName)
-      .putString("smali", raw.trim())
-      .apply()
-    settings = settings.copy(smali = raw.trim())
-    return null
-  }
+  // ---- StatusScreen ----
 
-  private fun splitParams(params: String): List<String> {
-    val types = mutableListOf<String>()
-    var i = 0
-    while (i < params.length) {
-      val start = i
-      while (i < params.length && params[i] == '[') i++
-      if (i >= params.length) break
-      val c = params[i]
-      if (c == 'L') {
-        val end = params.indexOf(';', i)
-        if (end < 0) break
-        types.add(params.substring(start, end + 1))
-        i = end + 1
-      } else {
-        types.add(params.substring(start, i + 1))
-        i++
-      }
-    }
-    return types
-  }
-
-  fun searchSmali(onResult: (DexSearch) -> Unit) {
-    notify("Searching WhatsApp...")
+  fun refreshStatus() {
+    mapping = parseMapping(mappingStatus())
+    val remote = remote() ?: return
     Thread(
       {
-        try {
-          val ai = context.packageManager.getApplicationInfo(WHATSAPP, 0)
-          val paths = mutableListOf<String>()
-          ai.sourceDir?.let { paths.add(it) }
-          ai.splitSourceDirs?.let { paths.addAll(it.toList()) }
-          val result = Dex.find(paths)
-          val ref = result.ref
-          val out =
-            if (ref == null) {
-              val sb = StringBuilder("Not working: ").append(result.error)
-              if (result.candidates.isNotEmpty()) {
-                sb.append(" | candidates:")
-                result.candidates.forEach { sb.append(' ').append(it.smali()) }
-              }
-              sb.append(" | apks: ").append(result.paths)
-              DexSearch.Failed(sb.toString())
-            } else {
-              DexSearch.Found(ref.smali())
-            }
-          main.post { onResult(out) }
-        } catch (t: Throwable) {
-          main.post {
-            onResult(
-              DexSearch.Failed(
-                "Not working: ${t.javaClass.simpleName}: ${t.message}",
-              ),
-            )
+        val res = Bridge.status(context.applicationContext, remote)
+        val json = res.getString(Bridge.EXTRA_STATUS)
+        val err = res.getString(Bridge.EXTRA_ERROR)
+        main.post {
+          if (json != null) {
+            statusChecks = parseChecks(json)
+          } else {
+            addLog("status: ${err ?: "no reply"}", 2)
           }
         }
       },
-      "wap-search",
+      "wap-status",
     ).start()
   }
+
+  private fun parseMapping(json: String): MappingStatus? =
+    try {
+      val o = JSONObject(json)
+      MappingStatus(
+        o.optString("version"),
+        o.optString("mapping"),
+        o.optBoolean("exact"),
+        o.optString("featureFlag"),
+        o.optBoolean("featureFlagDynamic"),
+        o.optString("defaultSmali"),
+      )
+    } catch (_: Exception) {
+      null
+    }
+
+  private fun parseChecks(json: String): List<StatusCheck> =
+    try {
+      val arr = JSONArray(json)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          add(
+            StatusCheck(
+              o.optString("name"),
+              o.optBoolean("found"),
+              o.optString("detail"),
+            ),
+          )
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
+
+  fun selectTestSession(id: String) {
+    testSession = id
+  }
+
+  fun updateTestQuery(query: String) {
+    testQuery = query
+    contactResults = emptyList()
+  }
+
+  // all tests go through the content provider, the same path as `content call`
+  private fun call(method: String, extras: Bundle): Bundle =
+    try {
+      context.contentResolver.call(
+        Uri.parse("content://${Bridge.AUTHORITY}"),
+        method,
+        null,
+        extras,
+      ) ?: Bundle()
+    } catch (t: Throwable) {
+      Bundle().apply {
+        putString(Bridge.EXTRA_ERROR, "${t.javaClass.simpleName}: ${t.message}")
+      }
+    }
+
+  private fun queryExtras(): Bundle =
+    Bundle().apply {
+      putString("name", testQuery)
+      putInt("limit", 5)
+      putString("session", testSession)
+    }
+
+  // reactions and add-ons are not real chat messages, so they cannot be quoted
+  private fun lastMessageId(json: String): String? {
+    val arr = JSONArray(json)
+    for (i in arr.length() - 1 downTo 0) {
+      val o = arr.getJSONObject(i)
+      if (o.optString("type") == "reaction") continue
+      val id = o.optString("id")
+      if (id.isNotEmpty()) return id
+    }
+    return null
+  }
+
+  // tests only run against the contact the user explicitly searched for
+  private fun runTest(label: String, block: (ContactResult) -> String) {
+    val target = contactResults.firstOrNull()
+    if (target == null) {
+      testResult = "$label: search for a contact first"
+      return
+    }
+    testResult = "$label: running…"
+    Thread(
+      {
+        val out =
+          try {
+            block(target)
+          } catch (t: Throwable) {
+            "${t.javaClass.simpleName}: ${t.message}"
+          }
+        main.post { testResult = "$label: $out" }
+      },
+      "wap-test-$label",
+    ).start()
+  }
+
+  fun testSendSelf() =
+    runTest("send") { target ->
+      val res =
+        call(
+          "send",
+          Bundle().apply {
+            putString("token", target.token)
+            putString("text", "WAP test")
+            putString("session", testSession)
+          },
+        )
+      res.getString(Bridge.EXTRA_ERROR) ?: "sent to ${target.name}"
+    }
+
+  fun testReadSelf() =
+    runTest("read") { target ->
+      val res =
+        call(
+          "read",
+          Bundle().apply {
+            putString("token", target.token)
+            putInt("limit", 10)
+            putString("session", testSession)
+          },
+        )
+      val err = res.getString(Bridge.EXTRA_ERROR)
+      if (err != null) {
+        err
+      } else {
+        val json = res.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
+        "${JSONArray(json).length()} messages from ${target.name}"
+      }
+    }
+
+  fun testReactSelf() =
+    runTest("react") { target ->
+      val read =
+        call(
+          "read",
+          Bundle().apply {
+            putString("token", target.token)
+            putInt("limit", 10)
+            putString("session", testSession)
+          },
+        )
+      val err = read.getString(Bridge.EXTRA_ERROR)
+      if (err != null) {
+        err
+      } else {
+        val json = read.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
+        val id =
+          lastMessageId(json) ?: return@runTest "no messages from ${target.name}"
+        val res =
+          call(
+            "react",
+            Bundle().apply {
+              putString("token", target.token)
+              putString("id", id)
+              putString("emoji", "👍")
+              putString("session", testSession)
+            },
+          )
+        res.getString(Bridge.EXTRA_ERROR) ?: "reacted to $id in ${target.name}"
+      }
+    }
+
+  fun testReplySelf() =
+    runTest("reply") { target ->
+      val read =
+        call(
+          "read",
+          Bundle().apply {
+            putString("token", target.token)
+            putInt("limit", 10)
+            putString("session", testSession)
+          },
+        )
+      val err = read.getString(Bridge.EXTRA_ERROR)
+      if (err != null) {
+        err
+      } else {
+        val json = read.getString(Bridge.EXTRA_MESSAGES) ?: return@runTest "empty"
+        val id =
+          lastMessageId(json) ?: return@runTest "no messages from ${target.name}"
+        val res =
+          call(
+            "send",
+            Bundle().apply {
+              putString("token", target.token)
+              putString("text", "WAP reply")
+              putString("reply_to", id)
+              putString("session", testSession)
+            },
+          )
+        res.getString(Bridge.EXTRA_ERROR) ?: "replied to $id in ${target.name}"
+      }
+    }
+
+  fun testContactQuery() {
+    if (testQuery.isBlank()) {
+      notify("Enter a name to search")
+      return
+    }
+    Thread(
+      {
+        val res = call("query_contacts", queryExtras())
+        val err = res.getString(Bridge.EXTRA_ERROR)
+        val json = res.getString(Bridge.EXTRA_JSON)
+        main.post {
+          if (json != null) {
+            contactResults = parseContacts(json)
+          } else {
+            contactResults = emptyList()
+            notify(err ?: "query failed")
+          }
+        }
+      },
+      "wap-contact-query",
+    ).start()
+  }
+
+  private fun parseContacts(json: String): List<ContactResult> =
+    try {
+      val arr = JSONArray(json)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          add(
+            ContactResult(
+              o.optString("name"),
+              o.optString("token"),
+              o.optBoolean("is_group"),
+              o.optBoolean("is_business"),
+              o.optBoolean("has_chat"),
+            ),
+          )
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
 
   fun openLsposed() {
     addLog("Opening LSPosed, needs root", 0)

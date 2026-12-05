@@ -30,6 +30,7 @@ final class Bridge {
   static final String ACTION_SEND_TEXT = "ari.wap.SEND_TEXT";
   static final String ACTION_SESSIONS = "ari.wap.SESSIONS";
   static final String ACTION_SELF_JID = "ari.wap.SELF_JID";
+  static final String ACTION_STATUS = "ari.wap.STATUS";
   static final String ACTION_READY = "ari.wap.READY";
   static final String ACTION_INCOMING = "ari.wap.INCOMING";
   static final String ACTION_MESSAGE = "ari.wap.MESSAGE";
@@ -52,6 +53,8 @@ final class Bridge {
   static final String EXTRA_MESSAGES = "ari.wap.MESSAGES";
   static final String EXTRA_MEDIA = "ari.wap.MEDIA_JSON";
   static final String EXTRA_REACT = "ari.wap.REACT_JSON";
+  static final String EXTRA_STATUS = "ari.wap.STATUS_JSON";
+  static final String EXTRA_SESSION = "ari.wap.SESSION";
   static final String EXTRA_ERROR = "ari.wap.ERROR";
 
   static final String KEY_TTL = "bridge_ttl_minutes";
@@ -113,7 +116,8 @@ final class Bridge {
     SharedPreferences remote,
     SharedPreferences local,
     String prefix,
-    int limit
+    int limit,
+    String session
   ) {
     Bundle out = new Bundle ();
     if (limit <= 0) {
@@ -128,6 +132,8 @@ final class Bridge {
                       .setPackage ("com.whatsapp")
                       .putExtra (EXTRA_NAME, prefix == null ? "" : prefix)
                       .putExtra (EXTRA_LIMIT, limit);
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -206,9 +212,17 @@ final class Bridge {
 
   // the account's own JID, used by the test send
   static Bundle selfJid (Context ctx, SharedPreferences remote) {
+    return selfJid (ctx, remote, null);
+  }
+
+  static Bundle selfJid (
+    Context ctx, SharedPreferences remote, String session
+  ) {
     Bundle out = new Bundle ();
     ensureReady (ctx, remote);
     Intent intent = new Intent (ACTION_SELF_JID).setPackage ("com.whatsapp");
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -228,6 +242,30 @@ final class Bridge {
     return out;
   }
 
+  // the hook's method checklist for the current WhatsApp build
+  static Bundle status (Context ctx, SharedPreferences remote) {
+    Bundle out = new Bundle ();
+    ensureReady (ctx, remote);
+    Intent intent = new Intent (ACTION_STATUS).setPackage ("com.whatsapp");
+    Bundle data = ask (ctx, intent, timeout (remote));
+    if (data == null) {
+      out.putString (EXTRA_ERROR, "hook did not answer");
+      return out;
+    }
+    String err = data.getString (EXTRA_ERROR);
+    if (err != null) {
+      out.putString (EXTRA_ERROR, err);
+      return out;
+    }
+    String json = data.getString (EXTRA_STATUS);
+    if (json == null) {
+      out.putString (EXTRA_ERROR, "empty reply");
+      return out;
+    }
+    out.putString (EXTRA_STATUS, json);
+    return out;
+  }
+
   // rich messages for a token's chat, optionally filtered by type names
   static Bundle read (
     Context ctx,
@@ -235,7 +273,8 @@ final class Bridge {
     SharedPreferences local,
     String token,
     int limit,
-    String types
+    String types,
+    String session
   ) {
     Bundle out = new Bundle ();
     if (token == null || token.isEmpty ()) {
@@ -262,6 +301,8 @@ final class Bridge {
     if (types != null && !types.trim ().isEmpty ()) {
       intent.putExtra (EXTRA_TYPES, types.trim ());
     }
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -337,7 +378,8 @@ final class Bridge {
     String mime,
     String text,
     String replyTo,
-    boolean viewOnce
+    boolean viewOnce,
+    String session
   ) {
     Bundle out = new Bundle ();
     ensureReady (ctx, remote);
@@ -349,6 +391,8 @@ final class Bridge {
                       .putExtra (EXTRA_TEXT, text)
                       .putExtra (EXTRA_REPLY_TO, replyTo)
                       .putExtra (EXTRA_VIEW_ONCE, viewOnce);
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -370,7 +414,8 @@ final class Bridge {
     SharedPreferences local,
     String token,
     String id,
-    String emoji
+    String emoji,
+    String session
   ) {
     Bundle out = new Bundle ();
     if (token == null || token.isEmpty ()) {
@@ -395,6 +440,8 @@ final class Bridge {
                       .putExtra (EXTRA_JID, e.jid)
                       .putExtra (EXTRA_ID, id)
                       .putExtra (EXTRA_EMOJI, emoji);
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");
@@ -536,6 +583,36 @@ final class Bridge {
     String replyTo,
     boolean viewOnce
   ) {
+    return send (
+      ctx,
+      remote,
+      local,
+      token,
+      text,
+      attachment,
+      mime,
+      jid,
+      phone,
+      replyTo,
+      viewOnce,
+      null
+    );
+  }
+
+  static Bundle send (
+    Context ctx,
+    SharedPreferences remote,
+    SharedPreferences local,
+    String token,
+    String text,
+    String attachment,
+    String mime,
+    String jid,
+    String phone,
+    String replyTo,
+    boolean viewOnce,
+    String session
+  ) {
     Bundle out = new Bundle ();
     boolean hasAttachment = attachment != null && !attachment.isEmpty ();
     if ((text == null || text.isEmpty ()) && !hasAttachment) {
@@ -589,7 +666,15 @@ final class Bridge {
     if (hasAttachment) {
       // attachments always go through the app's direct sender
       Bundle media = sendMedia (
-        ctx, remote, targetJid, attachment, type, text, replyTo, viewOnce
+        ctx,
+        remote,
+        targetJid,
+        attachment,
+        type,
+        text,
+        replyTo,
+        viewOnce,
+        session
       );
       String err = media.getString (EXTRA_ERROR);
       if (err != null) {
@@ -598,7 +683,8 @@ final class Bridge {
       }
     } else {
       // text sends go through the app's direct sender, with or without a quote
-      Bundle textSend = sendText (ctx, remote, targetJid, text, replyTo);
+      Bundle textSend =
+        sendText (ctx, remote, targetJid, text, replyTo, session);
       String err = textSend.getString (EXTRA_ERROR);
       if (err != null) {
         out.putString (EXTRA_ERROR, err);
@@ -619,7 +705,8 @@ final class Bridge {
     SharedPreferences remote,
     String jid,
     String text,
-    String replyTo
+    String replyTo,
+    String session
   ) {
     Bundle out = new Bundle ();
     ensureReady (ctx, remote);
@@ -628,6 +715,8 @@ final class Bridge {
                       .putExtra (EXTRA_JID, jid)
                       .putExtra (EXTRA_TEXT, text)
                       .putExtra (EXTRA_REPLY_TO, replyTo);
+    if (session != null && !session.isEmpty ())
+      intent.putExtra (EXTRA_SESSION, session);
     Bundle data = ask (ctx, intent, timeout (remote));
     if (data == null) {
       out.putString (EXTRA_ERROR, "hook did not answer");

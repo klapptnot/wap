@@ -31,10 +31,6 @@ import org.json.JSONObject;
 public class Hook extends XposedModule {
   private static final String TAG = "WAP";
 
-  private static final String DEF_CLASS = "X.0qQ";
-  private static final String DEF_PCLASS = "X.18H";
-  private static final String DEF_METHOD = "Bpu";
-
   // broadcasts wait here until the app has a Context to send from
   private final List<Intent> pending = new ArrayList<> ();
   // WhatsApp's classloader, used to reach the app's own send/reaction APIs
@@ -54,6 +50,18 @@ public class Hook extends XposedModule {
       // AutoSend falls back to PackageManager
     }
 
+    // select the mapping for this WhatsApp build; the adapter re-selects when
+    // the version increases
+    try {
+      Context ctx = appContext ();
+      if (ctx != null)
+        Adapter.setVersion (ctx.getPackageManager ()
+            .getPackageInfo ("com.whatsapp", 0)
+            .versionName);
+    } catch (Throwable ignored) {
+      // adapter falls back to the latest mapping
+    }
+
     SharedPreferences prefs = getRemotePreferences ("config");
     if (!prefs.getBoolean ("enabled", true)) {
       report ("hook: disabled in config", 0);
@@ -67,10 +75,6 @@ public class Hook extends XposedModule {
   }
 
   private void hookFeatures (ClassLoader classLoader, SharedPreferences prefs) {
-    String clsName = prefs.getString ("class", DEF_CLASS);
-    String pclsName = prefs.getString ("pclass", DEF_PCLASS);
-    String methodName = prefs.getString ("method", DEF_METHOD);
-
     Set<String> enabled = Features.parseNames (
       prefs.getString (Features.KEY_ENABLED, Features.DEF_ENABLED)
     );
@@ -79,32 +83,19 @@ public class Hook extends XposedModule {
         .keySet ();
     boolean byDefault = prefs.getBoolean (Features.KEY_DEFAULT, false);
 
+    Adapter.FeatureFlag ff = Adapter.featureFlag (classLoader, apkPaths ());
+    if (ff == null) {
+      report ("hook: feature flag method not found", 2);
+      return;
+    }
+    Method target = ff.method;
+    Class<?> pc = ff.enumClass;
+    report (
+      "hook: feature flag " + ff.smali + (ff.dynamic ? " (dynamic)" : ""),
+      ff.dynamic ? 1 : 0
+    );
+
     try {
-      Class<?> c = Class.forName (clsName, false, classLoader);
-      Class<?> pc = Class.forName (pclsName, false, classLoader);
-      Method target = null;
-
-      // the call site owner can be a subclass of the declaring class
-      for (Class<?> k = c; k != null && target == null;
-        k = k.getSuperclass ()) {
-        for (Method m : k.getDeclaredMethods ()) {
-          if (!m.getName ().equals (methodName))
-            continue;
-          if (m.getReturnType () != boolean.class)
-            continue;
-          Class<?>[] p = m.getParameterTypes ();
-          if (p.length == 1 && p[0] == pc) {
-            target = m;
-            break;
-          }
-        }
-      }
-
-      if (target == null) {
-        report ("hook: method not found in " + clsName, 2);
-        return;
-      }
-
       // each member is logged once, the method is called a lot
       Set<String> seen = Collections.synchronizedSet (new HashSet<> ());
       AtomicBoolean announced = new AtomicBoolean (false);
@@ -128,9 +119,7 @@ public class Hook extends XposedModule {
         return force ? Boolean.TRUE : chain.proceed ();
       });
       report (
-        "hook: hooked " + clsName + "." + methodName + ", " + enabled.size ()
-          + " enabled",
-        1
+        "hook: hooked " + ff.smali + ", " + enabled.size () + " enabled", 1
       );
     } catch (Throwable t) {
       Log.e (TAG, "hook failed", t);
@@ -140,6 +129,24 @@ public class Hook extends XposedModule {
         2
       );
     }
+  }
+
+  private List<String> apkPaths () {
+    List<String> paths = new ArrayList<> ();
+    try {
+      Context ctx = appContext ();
+      if (ctx != null) {
+        ApplicationInfo ai =
+          ctx.getPackageManager ().getApplicationInfo ("com.whatsapp", 0);
+        if (ai.sourceDir != null)
+          paths.add (ai.sourceDir);
+        if (ai.splitSourceDirs != null)
+          Collections.addAll (paths, ai.splitSourceDirs);
+      }
+    } catch (Throwable ignored) {
+      // no apk paths; the static mapping is still tried
+    }
+    return paths;
   }
 
   // every message insert goes through requery's SQLiteDatabase; hook it and
@@ -242,6 +249,7 @@ public class Hook extends XposedModule {
     filter.addAction (Bridge.ACTION_SEND_TEXT);
     filter.addAction (Bridge.ACTION_SESSIONS);
     filter.addAction (Bridge.ACTION_SELF_JID);
+    filter.addAction (Bridge.ACTION_STATUS);
     BroadcastReceiver receiver = new BroadcastReceiver () {
       @Override
       public void onReceive (Context context, Intent intent) {
@@ -270,6 +278,8 @@ public class Hook extends XposedModule {
           handleBridgeSessions (intent);
         } else if (Bridge.ACTION_SELF_JID.equals (intent.getAction ())) {
           handleBridgeSelfJid (intent);
+        } else if (Bridge.ACTION_STATUS.equals (intent.getAction ())) {
+          handleBridgeStatus (intent);
         } else {
           handleBridgeQuery (intent);
         }
@@ -281,6 +291,14 @@ public class Hook extends XposedModule {
       ctx.registerReceiver (receiver, filter);
     }
     send (new Intent (Bridge.ACTION_READY).setPackage (Features.MODULE_PKG));
+  }
+
+  // the StatusScreen tests pass a session override; the real bridge uses prefs
+  private static String sessionFor (Intent intent, SharedPreferences p) {
+    String s = intent.getStringExtra (Bridge.EXTRA_SESSION);
+    if (s != null && !s.isEmpty ())
+      return s;
+    return p.getString (Bridge.KEY_SESSION, "");
   }
 
   private void handleBridgeQuery (Intent intent) {
@@ -299,7 +317,7 @@ public class Hook extends XposedModule {
     int cache = Settings.getInt (
       p, Settings.KEY_CACHE_MINUTES, Settings.DEF_CACHE_MINUTES, 0, 60
     );
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     new Thread (() -> {
       Bundle out = new Bundle ();
       try {
@@ -331,7 +349,7 @@ public class Hook extends XposedModule {
       )
     );
     final int limit = Math.max (1, Math.min (100, requested));
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     final String types = intent.getStringExtra (Bridge.EXTRA_TYPES);
     if (jid == null || jid.isEmpty ()) {
       Bundle out = new Bundle ();
@@ -364,7 +382,7 @@ public class Hook extends XposedModule {
       return;
     String jid = intent.getStringExtra (Bridge.EXTRA_JID);
     String id = intent.getStringExtra (Bridge.EXTRA_ID);
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     if (jid == null || jid.isEmpty () || id == null || id.isEmpty ()) {
       Bundle out = new Bundle ();
       out.putString (Bridge.EXTRA_ERROR, "missing jid or id");
@@ -397,7 +415,7 @@ public class Hook extends XposedModule {
     String jid = intent.getStringExtra (Bridge.EXTRA_JID);
     String id = intent.getStringExtra (Bridge.EXTRA_ID);
     String emoji = intent.getStringExtra (Bridge.EXTRA_EMOJI);
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     if (jid == null || jid.isEmpty () || id == null || id.isEmpty ()
         || emoji == null || emoji.isEmpty ()) {
       Bundle out = new Bundle ();
@@ -434,7 +452,7 @@ public class Hook extends XposedModule {
     String text = intent.getStringExtra (Bridge.EXTRA_TEXT);
     String replyTo = intent.getStringExtra (Bridge.EXTRA_REPLY_TO);
     boolean viewOnce = intent.getBooleanExtra (Bridge.EXTRA_VIEW_ONCE, false);
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     Bundle out = new Bundle ();
     if (jid == null || jid.isEmpty () || attachment == null
         || attachment.isEmpty ()) {
@@ -494,7 +512,7 @@ public class Hook extends XposedModule {
       result.send (1, out);
       return;
     }
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     new Thread (() -> {
       Bundle reply = new Bundle ();
       try {
@@ -551,7 +569,7 @@ public class Hook extends XposedModule {
     ResultReceiver result = resultReceiver (intent);
     if (result == null)
       return;
-    final String session = p.getString (Bridge.KEY_SESSION, "");
+    final String session = sessionFor (intent, p);
     new Thread (() -> {
       Bundle out = new Bundle ();
       try {
@@ -575,6 +593,30 @@ public class Hook extends XposedModule {
         );
       }
     }, "wap-self-jid").start ();
+  }
+
+  // the method checklist for the StatusScreen
+  private void handleBridgeStatus (Intent intent) {
+    ResultReceiver result = resultReceiver (intent);
+    if (result == null)
+      return;
+    new Thread (() -> {
+      Bundle out = new Bundle ();
+      try {
+        out.putString (
+          Bridge.EXTRA_STATUS, Adapter.checksJson (appClassLoader)
+        );
+        result.send (0, out);
+        report ("bridge: status ok", 1);
+      } catch (Throwable t) {
+        out.putString (
+          Bridge.EXTRA_ERROR,
+          t.getClass ().getSimpleName () + ": " + t.getMessage ()
+        );
+        result.send (1, out);
+        report ("bridge: status failed, " + t.getClass ().getSimpleName (), 2);
+      }
+    }, "wap-status").start ();
   }
 
   // the sender of a broadcast; getSentFromUid is public on API 34+ and is the

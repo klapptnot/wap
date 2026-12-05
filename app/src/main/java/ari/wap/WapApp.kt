@@ -40,6 +40,7 @@ enum class Route(val title: String, val navLabel: String, val tab: Boolean,) {
   Features("Features", "Features", true),
   AutoSend("Auto-send", "Auto-send", true),
   Settings("Settings", "Settings", true),
+  Status("Status", "Status", false),
   Permissions("API permissions", "Permissions", false),
   ApiReference("API reference", "API", false),
 }
@@ -125,6 +126,10 @@ fun WapApp(controller: WapController) {
 
             Route.Settings -> {
               SettingsScreen(controller)
+            }
+
+            Route.Status -> {
+              StatusScreen(controller)
             }
 
             Route.Permissions -> {

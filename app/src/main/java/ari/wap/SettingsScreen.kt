@@ -4,10 +4,8 @@ import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -42,64 +40,6 @@ fun SettingsScreen(controller: WapController) {
             controller.settings.hookEnabled,
             shape = shape,
           ) { controller.setHookEnabled(it) }
-        }
-        row { shape ->
-          FieldCard(
-            "SMALI signature",
-            "The method the hook attaches to. Apply saves it, Search finds it in the installed WhatsApp.",
-            shape,
-          ) {
-            TextFieldRow(
-              "",
-              controller.settings.smali,
-              { controller.setSmali(it) },
-              placeholder = WapController.DEF_SMALI,
-            )
-            Spacer(Modifier.height(Dimens.InlineSpacing))
-            Row(
-              horizontalArrangement =
-                Arrangement.spacedBy(
-                  Dimens.InlineSpacing,
-                ),
-            ) {
-              Button(
-                onClick = {
-                  val err =
-                    controller.parseAndApply(
-                      controller.settings.smali,
-                    )
-                  controller.notify(
-                    err ?: "Matches: force-stop WhatsApp to try",
-                  )
-                },
-                modifier = Modifier.weight(1f),
-              ) { Text("Apply") }
-              OutlinedButton(
-                onClick = {
-                  controller.searchSmali { result ->
-                    when (result) {
-                      is DexSearch.Found -> {
-                        controller.setSmali(result.smali)
-                        val err =
-                          controller.parseAndApply(
-                            result.smali,
-                          )
-                        controller.notify(
-                          err
-                            ?: "Matches: force-stop WhatsApp to try",
-                        )
-                      }
-
-                      is DexSearch.Failed -> {
-                        controller.notify(result.message)
-                      }
-                    }
-                  }
-                },
-                modifier = Modifier.weight(1f),
-              ) { Text("Search") }
-            }
-          }
         }
       }
     }

@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontFamily
 
 @Composable
 fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
+  LaunchedEffect(Unit) { controller.refreshStatus() }
+  val found = controller.statusChecks.count { it.found }
+  val total = controller.statusChecks.size
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -32,7 +35,9 @@ fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
     verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
     item {
-      StatusCard(controller.active) { controller.openLsposed() }
+      StatusCard(controller.active, found, total) {
+        onNavigate(Route.Status)
+      }
     }
     item {
       RowGroup {

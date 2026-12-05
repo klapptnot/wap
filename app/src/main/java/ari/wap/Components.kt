@@ -381,7 +381,7 @@ fun NavCard(
 }
 
 @Composable
-fun StatusCard(active: Boolean, onOpenLsposed: () -> Unit) {
+fun StatusCard(active: Boolean, found: Int, total: Int, onOpen: () -> Unit) {
   val color =
     if (active) {
       MaterialTheme.colorScheme.primary
@@ -394,7 +394,8 @@ fun StatusCard(active: Boolean, onOpenLsposed: () -> Unit) {
     } else {
       { ctx, tint -> AppIcons.chevronRight(ctx, tint) }
     }
-  WapCard(onClick = if (active) null else onOpenLsposed) {
+  val pct = if (total > 0) found.toFloat() / total else 0f
+  WapCard(onClick = onOpen) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       AppIcon(
         icon = icon,
@@ -409,15 +410,20 @@ fun StatusCard(active: Boolean, onOpenLsposed: () -> Unit) {
           color = color,
         )
         Text(
-          if (active) {
-            "Connected to LSPosed"
+          if (total > 0) {
+            "$found of $total methods found"
           } else {
-            "Tap to open LSPosed and enable it"
+            "Tap to see the status"
           },
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      Text(
+        "${(pct * 100).toInt()}%",
+        style = MaterialTheme.typography.titleMediumEmphasized,
+        color = color,
+      )
     }
   }
 }

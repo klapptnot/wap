@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectStreamClass;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -545,72 +544,13 @@ final class WaDb {
     return null;
   }
 
-  // the app's own reaction sender; class names are obfuscated and change
-  // between builds, so try the known shapes and fall through to the next one
+  // the app's own reaction sender; the adapter owns the obfuscated names
   private static void sendReaction (
     ClassLoader cl, String rawJid, String id, boolean fromMe, String emoji
   ) throws Exception {
     if (cl == null)
       throw new Exception ("no classloader");
-    try {
-      sendReactionOld (cl, rawJid, id, fromMe, emoji);
-      return;
-    } catch (Throwable ignored) {
-      // fall through to the newer shape
-    }
-    sendReactionNew (cl, rawJid, id, fromMe, emoji);
-  }
-
-  // 2.26.47.6 shape: X.9VM.A01(MessageKey, emoji)
-  private static void sendReactionOld (
-    ClassLoader cl, String rawJid, String id, boolean fromMe, String emoji
-  ) throws Exception {
-    Class<?> d = Class.forName ("X.00D", false, cl);
-    Object vm = d.getMethod ("A02", int.class).invoke (null, 0x1454a);
-    if (vm == null || !vm.getClass ().getName ().equals ("X.9VM")) {
-      throw new Exception ("old reaction sender unavailable");
-    }
-    Class<?> jidCls = Class.forName ("X.0C7", false, cl);
-    Object jid = Class.forName ("X.0CJ", false, cl)
-                   .getMethod ("A01", String.class)
-                   .invoke (null, rawJid);
-    if (jid == null)
-      throw new Exception ("bad jid");
-    Class<?> keyCls = Class.forName ("X.1UQ", false, cl);
-    Object key = keyCls.getConstructor (jidCls, String.class, boolean.class)
-                   .newInstance (jid, id, fromMe);
-    Class<?> vmCls = Class.forName ("X.9VM", false, cl);
-    vmCls.getMethod ("A01", keyCls, String.class).invoke (vm, key, emoji);
-  }
-
-  // 2.26.47.10 shape: X.GmD.A02(FMessage, emoji, boolean)
-  private static void sendReactionNew (
-    ClassLoader cl, String rawJid, String id, boolean fromMe, String emoji
-  ) throws Exception {
-    Class<?> locator = Class.forName ("X.04a", false, cl);
-    Object u = locator.getMethod ("A00", int.class).invoke (null, 0x147b9);
-    Class<?> u04 = Class.forName ("X.04U", false, cl);
-    Object gm = u04.getMethod ("A04", u04).invoke (null, u);
-    if (gm == null)
-      throw new Exception ("reaction sender unavailable");
-    Class<?> jidCls = Class.forName ("X.0CG", false, cl);
-    Object jid = Class.forName ("X.0CO", false, cl)
-                   .getMethod ("A01", String.class)
-                   .invoke (null, rawJid);
-    if (jid == null)
-      throw new Exception ("bad jid");
-    Class<?> keyCls = Class.forName ("X.1Ye", false, cl);
-    Object key = keyCls.getConstructor (jidCls, String.class, boolean.class)
-                   .newInstance (jid, id, fromMe);
-    Class<?> msgCls = Class.forName ("X.17l", false, cl);
-    Object msg = msgCls.getConstructor (keyCls, int.class, long.class)
-                   .newInstance (key, 0, System.currentTimeMillis ());
-    Class<?> baseCls = Class.forName ("X.17h", false, cl);
-    baseCls.getField ("A0Y").setBoolean (msg, fromMe);
-    baseCls.getField ("A0h").set (msg, jid);
-    Class<?> gmCls = Class.forName ("X.GmD", false, cl);
-    gmCls.getMethod ("A02", baseCls, String.class, boolean.class)
-      .invoke (gm, msg, emoji, false);
+    Adapter.react (cl, rawJid, id, fromMe, emoji);
   }
 
   // sends media through the app's own send path, without opening the composer
@@ -626,152 +566,9 @@ final class WaDb {
   ) throws Exception {
     if (cl == null)
       throw new Exception ("no classloader");
-    Class<?> d = Class.forName ("X.00D", false, cl);
-    Object provider = d.getMethod ("A00", int.class).invoke (null, 0x18092);
-    Object blo = provider.getClass ().getMethod ("get").invoke (provider);
-    if (blo == null)
-      throw new Exception ("media sender unavailable");
-    Class<?> uriCls = Class.forName ("android.net.Uri", false, cl);
-    Object uri =
-      uriCls.getMethod ("parse", String.class).invoke (null, attachment);
-    Object jidObj = Class.forName ("X.0CO", false, cl)
-                      .getMethod ("A01", String.class)
-                      .invoke (null, jid);
-    if (jidObj == null)
-      throw new Exception ("bad jid");
-    Object quoted = null;
-    if (replyTo != null && !replyTo.isEmpty ()) {
-      quoted = loadQuoted (cl, jid, replyTo, session);
-    }
-    List<Object> recipients = new ArrayList<> ();
-    recipients.add (jidObj);
-    if (mime != null && mime.startsWith ("image/")) {
-      sendMediaImage (cl, uri, jidObj, caption, quoted, viewOnce, recipients);
-      return new JSONObject ().put ("ok", true).toString ();
-    }
-    Class<?> bloCls = Class.forName ("X.Blo", false, cl);
-    for (Method m : bloCls.getDeclaredMethods ()) {
-      if (!m.getName ().equals ("A00"))
-        continue;
-      Class<?>[] p = m.getParameterTypes ();
-      if (p.length != 19)
-        continue;
-      Object[] args = new Object[19];
-      args[0] = uri;
-      args[3] = quoted;
-      args[12] = caption;
-      args[13] = recipients;
-      args[14] = new ArrayList<> ();
-      args[16] = 1;
-      args[17] = viewOnce;
-      args[18] = false;
-      m.setAccessible (true);
-      invoke (m, blo, args);
-      return new JSONObject ().put ("ok", true).toString ();
-    }
-    throw new Exception ("media send method not found");
-  }
-
-  // image sender: X.AjG.A02(uri, ..., C0J, A0A, ..., caption, recipients, ...)
-  private static void sendMediaImage (
-    ClassLoader cl,
-    Object uri,
-    Object jidObj,
-    String caption,
-    Object quoted,
-    boolean viewOnce,
-    List<Object> recipients
-  ) throws Exception {
-    Class<?> locator = Class.forName ("X.04a", false, cl);
-    Object u = locator.getMethod ("A00", int.class).invoke (null, 0x18091);
-    Class<?> u04 = Class.forName ("X.04U", false, cl);
-    Object ajg = u04.getMethod ("A04", u04).invoke (null, u);
-    if (ajg == null)
-      throw new Exception ("image sender unavailable");
-    Class<?> g38 = Class.forName ("X.G38", false, cl);
-    Object quality = g38.getField ("A02").get (null);
-    Class<?> a0aCls = Class.forName ("X.A0A", false, cl);
-    Object a0a = a0aCls
-                   .getConstructor (
-                     g38,
-                     Integer.class,
-                     String.class,
-                     String.class,
-                     String.class,
-                     boolean.class
-                   )
-                   .newInstance (quality, null, null, null, null, false);
-    // the caption travels in args[10]; the URI query parameter is used for
-    // mentions
-    if (caption != null && !caption.isEmpty ()) {
-      Class<?> uriCls = Class.forName ("android.net.Uri", false, cl);
-      Object builder = uriCls.getMethod ("buildUpon").invoke (uri);
-      Class<?> builderCls = builder.getClass ();
-      builder =
-        builderCls
-          .getMethod ("appendQueryParameter", String.class, String.class)
-          .invoke (builder, "caption", caption);
-      uri = builderCls.getMethod ("build").invoke (builder);
-    }
-    Class<?> c0jCls = Class.forName ("X.C0J", false, cl);
-    // C0J.A08 (the third boolean) selects message_type 42 (view-once image)
-    Object c0j =
-      c0jCls
-        .getConstructor (
-          Class.forName ("X.17h", false, cl),
-          Class.forName ("X.Cvd", false, cl),
-          Class.forName ("X.BpH", false, cl),
-          Long.class,
-          int.class,
-          boolean.class,
-          boolean.class,
-          boolean.class,
-          boolean.class,
-          boolean.class
-        )
-        .newInstance (
-          quoted, null, null, null, 0, false, false, viewOnce, false, false
-        );
-    Class<?> ajgCls = Class.forName ("X.AjG", false, cl);
-    for (Method m : ajgCls.getDeclaredMethods ()) {
-      if (!m.getName ().equals ("A02"))
-        continue;
-      Class<?>[] p = m.getParameterTypes ();
-      if (p.length != 19)
-        continue;
-      Object[] args = new Object[19];
-      args[0] = uri;
-      args[3] = c0j;
-      args[4] = a0a;
-      args[10] = caption;
-      args[11] = recipients;
-      args[12] = new ArrayList<> ();
-      args[14] = 0x33;
-      args[15] = 1;
-      args[16] = viewOnce;
-      args[17] = false;
-      args[18] = false;
-      m.setAccessible (true);
-      invoke (m, ajg, args);
-      return;
-    }
-    throw new Exception ("image send method not found");
-  }
-
-  // unwraps InvocationTargetException so the bridge reports the app's real
-  // error
-  private static Object invoke (Method m, Object target, Object... args)
-    throws Exception {
-    try {
-      return m.invoke (target, args);
-    } catch (java.lang.reflect.InvocationTargetException e) {
-      Throwable cause = e.getCause ();
-      if (cause instanceof Exception)
-        throw (Exception) cause;
-      if (cause instanceof Error)
-        throw (Error) cause;
-      throw e;
-    }
+    return Adapter.sendMedia (
+      cl, jid, attachment, mime, caption, replyTo, viewOnce, session
+    );
   }
 
   // sends a quoted text through the app's own text sender, without opening the
@@ -781,88 +578,7 @@ final class WaDb {
   ) throws Exception {
     if (cl == null)
       throw new Exception ("no classloader");
-    Object app = Class.forName ("android.app.ActivityThread")
-                   .getMethod ("currentApplication")
-                   .invoke (null);
-    Class<?> componentCls = Class.forName ("X.05k", false, cl);
-    Object component = Class.forName ("X.05l", false, cl)
-                         .getMethod ("get", android.content.Context.class)
-                         .invoke (null, app);
-    Class<?> fl = Class.forName ("X.8fl", false, cl);
-    Object sender = fl.getMethod ("A00", int.class, componentCls, Object.class)
-                      .invoke (null, 0x1471f, component, null);
-    if (sender == null)
-      throw new Exception ("text sender unavailable");
-    Object quoted = null;
-    if (replyTo != null && !replyTo.isEmpty ()) {
-      quoted = loadQuoted (cl, jid, replyTo, session);
-    }
-    Object jidObj = Class.forName ("X.0CO", false, cl)
-                      .getMethod ("A01", String.class)
-                      .invoke (null, jid);
-    if (jidObj == null)
-      throw new Exception ("bad jid");
-    Object ctx =
-      Class.forName ("X.9x9", false, cl).getConstructor ().newInstance ();
-    List<Object> recipients = new ArrayList<> ();
-    recipients.add (jidObj);
-    Class<?> senderCls = Class.forName ("X.8og", false, cl);
-    for (Method m : senderCls.getDeclaredMethods ()) {
-      if (!m.getName ().equals ("A01"))
-        continue;
-      Class<?>[] p = m.getParameterTypes ();
-      if (p.length != 24)
-        continue;
-      Object[] args = new Object[24];
-      args[0] = ctx;
-      args[1] = quoted;
-      args[9] = sender;
-      args[15] = text;
-      args[16] = recipients;
-      args[18] = 0;
-      args[19] = 0;
-      args[20] = false;
-      args[21] = false;
-      args[22] = false;
-      args[23] = false;
-      m.setAccessible (true);
-      invoke (m, null, args);
-      return new JSONObject ().put ("ok", true).toString ();
-    }
-    throw new Exception ("text send method not found");
-  }
-
-  // loads the original message by key so the quote carries its text and
-  // metadata
-  private static Object loadQuoted (
-    ClassLoader cl, String jid, String keyId, String session
-  ) throws Exception {
-    long rowId = messageRowId (jid, keyId, session);
-    if (rowId > 0) {
-      try {
-        Object app = Class.forName ("android.app.ActivityThread")
-                       .getMethod ("currentApplication")
-                       .invoke (null);
-        Class<?> componentCls = Class.forName ("X.05k", false, cl);
-        Object component = Class.forName ("X.05l", false, cl)
-                             .getMethod ("get", android.content.Context.class)
-                             .invoke (null, app);
-        Class<?> fl = Class.forName ("X.8fl", false, cl);
-        Object loader =
-          fl.getMethod ("A00", int.class, componentCls, Object.class)
-            .invoke (null, 0x146e3, component, null);
-        if (loader != null) {
-          Object msg = loader.getClass ()
-                         .getMethod ("A00", long.class)
-                         .invoke (loader, rowId);
-          if (msg != null)
-            return msg;
-        }
-      } catch (Throwable ignored) {
-        // fall back to the minimal quoted message
-      }
-    }
-    return buildQuoted (cl, jid, keyId, session);
+    return Adapter.sendText (cl, jid, text, replyTo, session);
   }
 
   // row id for a message key, used by the quote paths
@@ -900,66 +616,47 @@ final class WaDb {
     return -1;
   }
 
-  // builds the quoted FMessage used by the media sender
-  private static Object buildQuoted (
-    ClassLoader cl, String rawJid, String keyId, String session
-  ) throws Exception {
-    long rowId = messageRowId (rawJid, keyId, session);
-    boolean fromMe = false;
-    int type = 0;
-    long timestamp = System.currentTimeMillis ();
-    String text = null;
-    if (rowId > 0) {
-      SQLiteDatabase db = null;
-      Cursor c = null;
-      try {
-        Paths p = paths (session);
-        db = SQLiteDatabase.openDatabase (
-          p.msgstore, null, SQLiteDatabase.OPEN_READONLY
-        );
-        c = db.rawQuery (
-          "SELECT from_me, message_type, timestamp, text_data"
-            + " FROM message WHERE _id = ? LIMIT 1",
-          new String[] {String.valueOf (rowId)}
-        );
-        if (c.moveToFirst ()) {
-          fromMe = c.getInt (0) != 0;
-          type = c.getInt (1);
-          timestamp = c.getLong (2);
-          text = c.getString (3);
-        }
-      } catch (Throwable ignored) {
-        // use defaults
-      } finally {
-        if (c != null)
-          c.close ();
-        if (db != null)
-          db.close ();
-      }
+  // the SQL fields the adapter needs to build a minimal quoted message
+  static final class QuotedRow {
+    final boolean fromMe;
+    final int type;
+    final long timestamp;
+    final String text;
+
+    QuotedRow (boolean fromMe, int type, long timestamp, String text) {
+      this.fromMe = fromMe;
+      this.type = type;
+      this.timestamp = timestamp;
+      this.text = text;
     }
-    Class<?> jidCls = Class.forName ("X.0CG", false, cl);
-    Object jid = Class.forName ("X.0CO", false, cl)
-                   .getMethod ("A01", String.class)
-                   .invoke (null, rawJid);
-    if (jid == null)
-      return null;
-    Class<?> keyCls = Class.forName ("X.1Ye", false, cl);
-    Object key = keyCls.getConstructor (jidCls, String.class, boolean.class)
-                   .newInstance (jid, keyId, fromMe);
-    Class<?> msgCls = Class.forName ("X.17l", false, cl);
-    Object msg = msgCls.getConstructor (keyCls, int.class, long.class)
-                   .newInstance (key, type, timestamp);
-    Class<?> baseCls = Class.forName ("X.17h", false, cl);
-    baseCls.getField ("A0Y").setBoolean (msg, fromMe);
-    baseCls.getField ("A0h").set (msg, jid);
-    baseCls.getField ("A05").setInt (msg, type);
-    baseCls.getField ("A0F").setLong (msg, timestamp);
-    if (rowId > 0)
-      baseCls.getField ("A0k").setLong (msg, rowId);
-    if (text != null && !text.isEmpty ()) {
-      baseCls.getMethod ("A0g", String.class).invoke (msg, text);
+  }
+
+  static QuotedRow quotedRow (long rowId, String session) {
+    SQLiteDatabase db = null;
+    Cursor c = null;
+    try {
+      Paths p = paths (session);
+      db = SQLiteDatabase.openDatabase (
+        p.msgstore, null, SQLiteDatabase.OPEN_READONLY
+      );
+      c = db.rawQuery (
+        "SELECT from_me, message_type, timestamp, text_data"
+          + " FROM message WHERE _id = ? LIMIT 1",
+        new String[] {String.valueOf (rowId)}
+      );
+      if (c.moveToFirst ())
+        return new QuotedRow (
+          c.getInt (0) != 0, c.getInt (1), c.getLong (2), c.getString (3)
+        );
+    } catch (Throwable ignored) {
+      // use defaults
+    } finally {
+      if (c != null)
+        c.close ();
+      if (db != null)
+        db.close ();
     }
-    return msg;
+    return null;
   }
 
   private static byte[] readFile (String path) {

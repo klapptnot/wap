@@ -65,7 +65,8 @@ public class BridgeProvider
     if ("query_contacts".equals (method)) {
       String name = extras == null ? "" : extras.getString ("name", "");
       int limit = intExtra (extras, "limit", -1);
-      return Bridge.queryContacts (ctx, remote, local, name, limit);
+      String session = extras == null ? null : extras.getString ("session");
+      return Bridge.queryContacts (ctx, remote, local, name, limit, session);
     }
     if ("read".equals (method)) {
       String token = extras == null ? null : extras.getString ("token");
@@ -76,7 +77,8 @@ public class BridgeProvider
           remote, Settings.KEY_READ_LIMIT, Settings.DEF_READ_LIMIT, 5, 100
         );
       }
-      return Bridge.read (ctx, remote, local, token, limit, types);
+      String session = extras == null ? null : extras.getString ("session");
+      return Bridge.read (ctx, remote, local, token, limit, types, session);
     }
     if ("media".equals (method)) {
       String token = extras == null ? null : extras.getString ("token");
@@ -87,7 +89,8 @@ public class BridgeProvider
       String token = extras == null ? null : extras.getString ("token");
       String id = extras == null ? null : extras.getString ("id");
       String emoji = extras == null ? null : extras.getString ("emoji");
-      return Bridge.react (ctx, remote, local, token, id, emoji);
+      String session = extras == null ? null : extras.getString ("session");
+      return Bridge.react (ctx, remote, local, token, id, emoji, session);
     }
     if ("send".equals (method)) {
       String token = extras == null ? null : extras.getString ("token");
@@ -99,6 +102,7 @@ public class BridgeProvider
       String phone = extras == null ? null : extras.getString ("phone");
       String replyTo = extras == null ? null : extras.getString ("reply_to");
       boolean viewOnce = extras != null && boolExtra (extras, "view_once");
+      String session = extras == null ? null : extras.getString ("session");
       return Bridge.send (
         ctx,
         remote,
@@ -110,7 +114,8 @@ public class BridgeProvider
         jid,
         phone,
         replyTo,
-        viewOnce
+        viewOnce,
+        session
       );
     }
     out.putString (Bridge.EXTRA_ERROR, "unknown method");
