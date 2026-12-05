@@ -201,12 +201,15 @@ public class BridgeProvider
   @Override
   public void onServiceBind (XposedService s) {
     service = s;
+    MainActivity.shared = s;
     bound.countDown ();
   }
 
   @Override
   public void onServiceDied (XposedService s) {
     service = null;
+    if (MainActivity.shared == s)
+      MainActivity.shared = null;
   }
 
   @Override

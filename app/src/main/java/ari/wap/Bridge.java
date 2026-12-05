@@ -10,6 +10,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ResultReceiver;
+import io.github.libxposed.service.HookedTarget;
+import io.github.libxposed.service.XposedService;
 import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -681,15 +683,30 @@ final class Bridge {
     }
   }
 
-  // starts WhatsApp so the hook can register its receiver
+  // starts WhatsApp so the hook can register its receiver, when the user has
+  // opted in; otherwise the bridge only talks to an already-running WhatsApp
   static void ensureReady (Context ctx, SharedPreferences remote) {
+    if (!Settings.getBool (
+          remote, Settings.KEY_AUTO_LAUNCH, Settings.DEF_AUTO_LAUNCH
+        ))
+      return;
+
     long readyTtl =
       Settings.getInt (
         remote, Settings.KEY_READY_TTL, Settings.DEF_READY_TTL, 5, 120
       )
       * 1000L;
-    if (System.currentTimeMillis () - readyAt < readyTtl)
+
+    // only launch when WhatsApp is not already running; never bring a running
+    // app to the foreground just because the ready window expired
+    Boolean running = whatsAppRunning ();
+    if (running != null) {
+      if (running)
+        return;
+    } else if (System.currentTimeMillis () - readyAt < readyTtl) {
+      // no service to ask: fall back to the ready window
       return;
+    }
 
     Intent i =
       ctx.getPackageManager ().getLaunchIntentForPackage ("com.whatsapp");
@@ -714,6 +731,24 @@ final class Bridge {
         Thread.currentThread ().interrupt ();
         return;
       }
+    }
+  }
+
+  // true/false when the Xposed service can list running targets, null when it
+  // cannot be asked
+  private static Boolean whatsAppRunning () {
+    XposedService s = MainActivity.shared;
+    if (s == null)
+      return null;
+    try {
+      for (HookedTarget t : s.getRunningTargets ()) {
+        String name = t.getProcessName ();
+        if (name != null && name.startsWith ("com.whatsapp"))
+          return true;
+      }
+      return false;
+    } catch (Throwable ignored) {
+      return null;
     }
   }
 

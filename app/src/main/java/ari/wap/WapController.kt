@@ -41,6 +41,7 @@ data class WapSettings(
   val queryTimeout: Int = Settings.DEF_QUERY_TIMEOUT,
   val readyTtl: Int = Settings.DEF_READY_TTL,
   val warmup: Int = Settings.DEF_WARMUP,
+  val autoLaunch: Boolean = Settings.DEF_AUTO_LAUNCH,
   val allowShell: Boolean = Settings.DEF_ALLOW_SHELL,
 )
 
@@ -294,6 +295,12 @@ class WapController(private val context: Context,) {
             1,
             15,
           ),
+        autoLaunch =
+          Settings.getBool(
+            p,
+            Settings.KEY_AUTO_LAUNCH,
+            Settings.DEF_AUTO_LAUNCH,
+          ),
         allowShell =
           Settings.getBool(
             p,
@@ -480,6 +487,11 @@ class WapController(private val context: Context,) {
   fun setWarmup(v: Int) {
     writeInt(Settings.KEY_WARMUP, v)
     settings = settings.copy(warmup = v)
+  }
+
+  fun setAutoLaunch(v: Boolean) {
+    writeBool(Settings.KEY_AUTO_LAUNCH, v)
+    settings = settings.copy(autoLaunch = v)
   }
 
   fun setAllowShell(v: Boolean) {

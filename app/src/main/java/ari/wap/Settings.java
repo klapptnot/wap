@@ -25,6 +25,8 @@ final class Settings {
   static final int DEF_READY_TTL = 30;
   static final String KEY_WARMUP = "bridge_warmup_seconds";
   static final int DEF_WARMUP = 3;
+  static final String KEY_AUTO_LAUNCH = "bridge_auto_launch";
+  static final boolean DEF_AUTO_LAUNCH = false;
 
   private Settings () {}
 

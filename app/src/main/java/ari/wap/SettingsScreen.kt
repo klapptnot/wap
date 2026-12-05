@@ -274,6 +274,14 @@ fun SettingsScreen(controller: WapController) {
     item {
       RowGroup {
         row { shape ->
+          SwitchCard(
+            "Launch WhatsApp automatically",
+            "Start WhatsApp when the bridge needs it. Off means the bridge only uses an already-running WhatsApp.",
+            controller.settings.autoLaunch,
+            shape = shape,
+          ) { controller.setAutoLaunch(it) }
+        }
+        row { shape ->
           FieldCard(
             "Restart WhatsApp",
             "Hook changes apply after WhatsApp is force-stopped and opened again",
