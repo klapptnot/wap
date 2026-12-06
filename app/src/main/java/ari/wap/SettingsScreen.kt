@@ -30,20 +30,6 @@ fun SettingsScreen(controller: WapController, onAbout: () -> Unit) {
       ),
     verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
-    item { SectionTitle("Hook") }
-    item {
-      RowGroup {
-        row { shape ->
-          SwitchCard(
-            "Hook enabled",
-            "Turn the WhatsApp hook on or off",
-            controller.settings.hookEnabled,
-            shape = shape,
-          ) { controller.setHookEnabled(it) }
-        }
-      }
-    }
-
     item { SectionTitle("Appearance") }
     item {
       RowGroup {

@@ -64,11 +64,6 @@ public class Hook extends XposedModule {
     }
 
     SharedPreferences prefs = getRemotePreferences ("config");
-    if (!prefs.getBoolean ("enabled", true)) {
-      report ("hook: disabled in config", 0);
-      return;
-    }
-
     ClassLoader classLoader = param.getDefaultClassLoader ();
     hookFeatures (classLoader, prefs);
     hookMessageInserts (classLoader);

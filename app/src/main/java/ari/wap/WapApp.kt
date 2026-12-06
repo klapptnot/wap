@@ -35,7 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-enum class Route(val title: String, val navLabel: String, val tab: Boolean,) {
+enum class Route(val title: String, val navLabel: String, val tab: Boolean) {
   Home("WAP", "Home", true),
   Features("Features", "Features", true),
   AutoSend("Auto-send", "Auto-send", true),

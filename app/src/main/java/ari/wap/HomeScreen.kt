@@ -58,7 +58,7 @@ fun HomeScreen(controller: WapController, onNavigate: (Route) -> Unit) {
         row { shape ->
           NavCard(
             "Settings",
-            "Hook, bridge, appearance and logs",
+            "Bridge, appearance and logs",
             shape = shape,
           ) { onNavigate(Route.Settings) }
         }

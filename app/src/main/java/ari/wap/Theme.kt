@@ -12,7 +12,11 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+
+private const val LIGHT_TINT = 0.08f
+private const val DARK_TINT = 0.09f
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -50,20 +54,10 @@ fun WapTheme(
       }
     }
   val scheme =
-    if (dark && amoled) {
-      base.copy(
-        background = Color.Black,
-        surface = Color.Black,
-        surfaceDim = Color.Black,
-        surfaceBright = Color.Black,
-        surfaceContainer = Color.Black,
-        surfaceContainerLow = Color.Black,
-        surfaceContainerLowest = Color.Black,
-        surfaceContainerHigh = Color.Black,
-        surfaceContainerHighest = Color.Black,
-      )
-    } else {
-      base
+    when {
+      dark && amoled -> base.amoled()
+      dark -> base.tintedDark()
+      else -> base.tintedLight()
     }
   MaterialExpressiveTheme(
     colorScheme = scheme,
@@ -71,3 +65,45 @@ fun WapTheme(
     content = content,
   )
 }
+
+private fun ColorScheme.tintedLight(): ColorScheme {
+  fun t(c: Color) = lerp(c, primary, LIGHT_TINT)
+  return copy(
+    background = t(surfaceContainer),
+    surface = t(surfaceContainer),
+    surfaceDim = t(surfaceDim),
+    surfaceContainerLowest = surfaceContainerLowest,
+    surfaceContainerLow = t(surfaceContainerLow),
+    surfaceContainer = lerp(surfaceContainerLow, surfaceContainerLowest, 0.5f),
+    surfaceContainerHigh = t(surfaceContainerHigh),
+    surfaceContainerHighest = t(surfaceContainerHighest),
+  )
+}
+
+private fun ColorScheme.tintedDark(): ColorScheme {
+  fun t(c: Color) = lerp(c, primary, DARK_TINT)
+  return copy(
+    background = t(surfaceContainerLow),
+    surface = t(surfaceContainerLow),
+    surfaceDim = t(surface),
+    surfaceBright = t(surfaceBright),
+    surfaceContainerLowest = t(surface),
+    surfaceContainerLow = t(surfaceContainer),
+    surfaceContainer = t(surfaceContainerHigh),
+    surfaceContainerHigh = t(surfaceContainerHighest),
+    surfaceContainerHighest =
+      lerp(
+        surfaceContainerHighest,
+        surfaceBright,
+        0.5f,
+      ),
+  )
+}
+
+private fun ColorScheme.amoled(): ColorScheme =
+  copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceDim = Color.Black,
+    surfaceContainerLowest = Color.Black,
+  )

@@ -25,12 +25,11 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class LogLine(val text: String, val kind: Int,)
+data class LogLine(val text: String, val kind: Int)
 
-data class UiMessage(val id: Long, val text: String,)
+data class UiMessage(val id: Long, val text: String)
 
 data class WapSettings(
-  val hookEnabled: Boolean = true,
   val logMax: Int = Settings.DEF_LOG_MAX,
   val logChars: Int = Settings.DEF_LOG_CHARS,
   val bridgeTtl: Int = Bridge.DEF_TTL,
@@ -51,7 +50,7 @@ data class AutoSendSettings(
   val maxLen: Int = AutoSend.DEF_MAX_LEN,
 )
 
-data class Session(val id: String, val label: String,)
+data class Session(val id: String, val label: String)
 
 data class AppEntry(val packageName: String, val label: String, val allowed: Boolean,)
 
@@ -76,14 +75,14 @@ data class MappingStatus(
   val defaultSmali: String,
 )
 
-enum class ThemeMode(val key: String, val label: String,) {
+enum class ThemeMode(val key: String, val label: String) {
   System("system", "System"),
   Light("light", "Light"),
   Dark("dark", "Dark"),
   Amoled("amoled", "AMOLED"),
 }
 
-class WapController(private val context: Context,) {
+class WapController(private val context: Context) {
   companion object {
     const val GROUP = "config"
     const val UI_PREFS = "ui"
@@ -93,7 +92,11 @@ class WapController(private val context: Context,) {
   }
 
   private val main = Handler(Looper.getMainLooper())
-  private val uiPrefs = context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+  private val uiPrefs =
+    context.getSharedPreferences(
+      UI_PREFS,
+      Context.MODE_PRIVATE,
+    )
 
   var service by mutableStateOf<XposedService?>(null)
     private set
@@ -257,7 +260,6 @@ class WapController(private val context: Context,) {
     val p = remote() ?: return
     settings =
       WapSettings(
-        hookEnabled = p.getBoolean("enabled", true),
         logMax =
           Settings.getInt(
             p,
@@ -358,7 +360,8 @@ class WapController(private val context: Context,) {
     autoSend =
       AutoSendSettings(
         broadcastEnabled = p.getBoolean(AutoSend.KEY_BROADCAST_ENABLED, false),
-        broadcastHandlers = p.getString(AutoSend.KEY_BROADCAST_HANDLERS, "") ?: "",
+        broadcastHandlers =
+          p.getString(AutoSend.KEY_BROADCAST_HANDLERS, "") ?: "",
         maxLen =
           Settings.getInt(
             p,
@@ -470,11 +473,6 @@ class WapController(private val context: Context,) {
 
   private fun writeString(key: String, value: String) {
     remote()?.edit()?.putString(key, value)?.apply()
-  }
-
-  fun setHookEnabled(v: Boolean) {
-    writeBool("enabled", v)
-    settings = settings.copy(hookEnabled = v)
   }
 
   fun setLogMax(v: Int) {
@@ -977,8 +975,10 @@ class WapController(private val context: Context,) {
 
     p
       .edit()
-      .putString(Features.KEY_DISCOVERED, Features.encodeDiscovered(known.values))
-      .putString(Features.KEY_ENABLED, Features.encodeNames(on))
+      .putString(
+        Features.KEY_DISCOVERED,
+        Features.encodeDiscovered(known.values),
+      ).putString(Features.KEY_ENABLED, Features.encodeNames(on))
       .apply()
     addLog("features: ${known.size} discovered, $added new", 1)
     loadFeatures()

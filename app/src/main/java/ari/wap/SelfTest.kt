@@ -86,7 +86,14 @@ class SelfTest(
     }
 
     step {
-      val (list, problems) = poll { mismatches(it, List(kinds.size) { null }, false) }
+      val (list, problems) =
+        poll {
+          mismatches(
+            it,
+            List(kinds.size) { null },
+            false,
+          )
+        }
       firstWindow = list
       verdict(problems, "all $WINDOW as expected")
     }
@@ -96,7 +103,10 @@ class SelfTest(
       step {
         val source = sources[i]
         if (source == null) {
-          Outcome(StepState.Skipped, "no ${kind.group.name.lowercase()} to quote")
+          Outcome(
+            StepState.Skipped,
+            "no ${kind.group.name.lowercase()} to quote",
+          )
         } else {
           send(kind, reply = true, replyTo = source)
         }
@@ -247,7 +257,11 @@ class SelfTest(
         val mime = media.optString("mime")
         if (!mime.startsWith("image/")) out += "mime $mime"
         val once = media.optBoolean("view_once")
-        if (once != kind.once) out += if (kind.once) "not view-once" else "view-once"
+        if (once !=
+          kind.once
+        ) {
+          out += if (kind.once) "not view-once" else "view-once"
+        }
       }
     } else if (media != null) {
       out += "has media"
@@ -293,7 +307,10 @@ class SelfTest(
           putString("session", session)
         },
       )
-    res.getString(Bridge.EXTRA_ERROR)?.let { return Outcome(StepState.Fail, it) }
+    res
+      .getString(
+        Bridge.EXTRA_ERROR,
+      )?.let { return Outcome(StepState.Fail, it) }
 
     val deadline = SystemClock.elapsedRealtime() + REACTION_TIMEOUT_MS
     while (true) {
@@ -306,7 +323,10 @@ class SelfTest(
       if (SystemClock.elapsedRealtime() >= deadline || cancelled()) break
       Thread.sleep(1500)
     }
-    return Outcome(StepState.Warn, "sent, but the reaction was not seen in the db")
+    return Outcome(
+      StepState.Warn,
+      "sent, but the reaction was not seen in the db",
+    )
   }
 
   // ---- test images ----
@@ -341,7 +361,12 @@ class SelfTest(
       }
     canvas.drawText("WAP test $tag", 256f, 230f, paint)
     paint.textSize = 30f
-    canvas.drawText(kind.label + if (reply) " (reply)" else "", 256f, 290f, paint)
+    canvas.drawText(
+      kind.label + if (reply) " (reply)" else "",
+      256f,
+      290f,
+      paint,
+    )
 
     val resolver = context.contentResolver
     val suffix = if (reply) "-reply" else ""

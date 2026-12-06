@@ -3,37 +3,57 @@ package ari.wap
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val GITHUB = "https://github.com/klapptnot"
+private const val AVATAR = "https://github.com/klapptnot.png?size=192"
+private const val AVATAR_MAX_AGE_MS = 24L * 60 * 60 * 1000
 private const val SOURCE = "https://github.com/klapptnot/wap"
 private const val MIT = "https://opensource.org/license/mit"
+private val AVATAR_SIZE = 40.dp
 
 private class Dep(val name: String, val license: String, val url: String)
 
@@ -82,7 +102,36 @@ fun AboutScreen() {
       ),
     verticalArrangement = Arrangement.spacedBy(Dimens.ItemSpacing),
   ) {
-    item { Header(context) }
+    item { Header() }
+
+    item {
+      RowGroup {
+        row { shape ->
+          LinkCard(
+            "Developer",
+            GITHUB.removePrefix("https://"),
+            shape,
+            leading = { DeveloperAvatar(context) },
+          ) { openUrl(context, GITHUB) }
+        }
+        row { shape ->
+          LinkCard(
+            "Source code",
+            SOURCE.removePrefix("https://"),
+            shape,
+            leading = {
+              IconBubble {
+                AppIcon(
+                  icon = { ctx, tint -> AppIcons.code(ctx, tint) },
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+            },
+          ) { openUrl(context, SOURCE) }
+        }
+      }
+    }
 
     item { SectionTitle("License") }
     item {
@@ -97,10 +146,10 @@ fun AboutScreen() {
           )
         }
         row { shape ->
-          NavCard(
+          LinkCard(
             "MIT license text",
             MIT.removePrefix("https://"),
-            shape = shape,
+            shape,
           ) { openUrl(context, MIT) }
         }
       }
@@ -111,10 +160,10 @@ fun AboutScreen() {
       RowGroup {
         Deps.forEach { dep ->
           row { shape ->
-            NavCard(
+            LinkCard(
               dep.name,
               "${dep.license} · ${dep.url.removePrefix("https://")}",
-              shape = shape,
+              shape,
             ) { openUrl(context, dep.url) }
           }
         }
@@ -140,7 +189,8 @@ fun AboutScreen() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Header(context: Context) {
+private fun Header() {
+  val context = LocalContext.current
   val version =
     remember {
       runCatching {
@@ -189,21 +239,119 @@ private fun Header(context: Context) {
         modifier = Modifier.padding(top = Dimens.XsPadding),
       )
     }
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(top = Dimens.ScreenPadding),
-      horizontalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing),
-    ) {
-      // expressive button shapes: the corners morph while the button is pressed
-      Button(
-        onClick = { openUrl(context, GITHUB) },
-        shapes = ButtonDefaults.shapes(),
-        modifier = Modifier.weight(1f),
-      ) { Text("klapptnot") }
-      OutlinedButton(
-        onClick = { openUrl(context, SOURCE) },
-        shapes = ButtonDefaults.shapes(),
-        modifier = Modifier.weight(1f),
-      ) { Text("Source") }
+  }
+}
+
+// a card that opens a web page, marked by the square-with-arrow icon
+@Composable
+private fun LinkCard(
+  title: String,
+  subtitle: String,
+  shape: Shape,
+  leading: (@Composable () -> Unit)? = null,
+  onClick: () -> Unit,
+) {
+  WapCard(shape = shape, onClick = onClick) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      if (leading != null) {
+        leading()
+        Spacer(Modifier.width(Dimens.ItemSpacing))
+      }
+      Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(
+          subtitle,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      AppIcon(
+        icon = { ctx, tint -> AppIcons.openInNew(ctx, tint) },
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(Dimens.IconSize),
+      )
+    }
+  }
+}
+
+@Composable
+private fun IconBubble(content: @Composable () -> Unit) {
+  Box(
+    modifier =
+      Modifier
+        .size(AVATAR_SIZE)
+        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+    contentAlignment = Alignment.Center,
+  ) { content() }
+}
+
+@Composable
+private fun DeveloperAvatar(context: Context) {
+  val image = rememberAvatar(context)
+  if (image != null) {
+    Image(
+      bitmap = image,
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.size(AVATAR_SIZE).clip(CircleShape),
+    )
+  } else {
+    // shown until the picture is cached, and when it cannot be fetched
+    IconBubble {
+      Text(
+        "K",
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+      )
+    }
+  }
+}
+
+// the cached picture shows at once, then a refresh runs if it is over a day old
+@Composable
+private fun rememberAvatar(context: Context): ImageBitmap? {
+  var image by remember { mutableStateOf<ImageBitmap?>(null) }
+  LaunchedEffect(Unit) {
+    withContext(Dispatchers.IO) {
+      AvatarCache.read(context)?.let { image = it.asImageBitmap() }
+      if (AvatarCache.stale(context) && AvatarCache.download(context)) {
+        AvatarCache.read(context)?.let { image = it.asImageBitmap() }
+      }
+    }
+  }
+  return image
+}
+
+private object AvatarCache {
+  private fun file(context: Context) = File(context.cacheDir, "avatar.png")
+
+  fun read(context: Context): Bitmap? {
+    val f = file(context)
+    return if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+  }
+
+  fun stale(context: Context): Boolean {
+    val f = file(context)
+    return !f.exists() ||
+      System.currentTimeMillis() - f.lastModified() > AVATAR_MAX_AGE_MS
+  }
+
+  // downloaded next to the cache first, so a failed fetch keeps the old file
+  fun download(context: Context): Boolean {
+    val tmp = File(context.cacheDir, "avatar.tmp")
+    return try {
+      val conn = URL(AVATAR).openConnection() as HttpURLConnection
+      conn.connectTimeout = 8000
+      conn.readTimeout = 8000
+      conn.inputStream.use { input ->
+        tmp.outputStream().use { input.copyTo(it) }
+      }
+      val valid = BitmapFactory.decodeFile(tmp.path) != null
+      if (valid) tmp.renameTo(file(context)) else tmp.delete()
+      valid
+    } catch (_: Exception) {
+      tmp.delete()
+      false
     }
   }
 }

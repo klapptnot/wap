@@ -29,7 +29,12 @@ fun FeaturesScreen(controller: WapController) {
       if (query.isBlank()) {
         controller.features
       } else {
-        controller.features.filter { it.name.contains(query, ignoreCase = true) }
+        controller.features.filter {
+          it.name.contains(
+            query,
+            ignoreCase = true,
+          )
+        }
       }
     }
   LazyColumn(

@@ -31,6 +31,7 @@ object Dimens {
   val IconSize: Dp = 24.dp
   val IconSizeLarge: Dp = 28.dp
   val SpinnerSize: Dp = 20.dp
+  val BadgeSize: Dp = 56.dp
 
   // Misc
   val LogMaxHeight: Dp = 260.dp

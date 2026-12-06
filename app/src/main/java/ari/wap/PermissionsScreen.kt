@@ -90,7 +90,10 @@ fun PermissionsScreen(controller: WapController) {
         )
       }
     } else {
-      itemsIndexed(filtered, key = { _, app -> app.packageName }) { index, app ->
+      itemsIndexed(
+        filtered,
+        key = { _, app -> app.packageName },
+      ) { index, app ->
         WapCard(
           shape = groupShape(index, filtered.size),
           verticalPadding = Dimens.CardCompactVerticalPadding,

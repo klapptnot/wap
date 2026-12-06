@@ -4,13 +4,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,7 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -41,7 +56,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 @Composable
@@ -409,6 +427,58 @@ fun NavCard(
 }
 
 @Composable
+fun MorphBadge(
+  color: Color,
+  modifier: Modifier = Modifier,
+  diameter: Dp = Dimens.BadgeSize,
+  content: @Composable BoxScope.() -> Unit,
+) {
+  val transition = rememberInfiniteTransition(label = "badge")
+  val angle by
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 360f,
+      animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
+      label = "spin",
+    )
+  val depth by
+    transition.animateFloat(
+      initialValue = 0.04f,
+      targetValue = 0.12f,
+      animationSpec =
+        infiniteRepeatable(
+          tween(2800, easing = FastOutSlowInEasing),
+          RepeatMode.Reverse,
+        ),
+      label = "morph",
+    )
+  Box(modifier.size(diameter), contentAlignment = Alignment.Center) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }) {
+      drawPath(cookiePath(this.size, depth), color)
+    }
+    content()
+  }
+}
+
+// radius r(a) = R * (1 + depth * cos(9a)): nine scallops, depth sets how deep
+private fun cookiePath(size: Size, depth: Float): Path {
+  val path = Path()
+  val cx = size.width / 2f
+  val cy = size.height / 2f
+  val base = size.minDimension / 2f / (1f + depth)
+  val steps = 240
+  for (i in 0..steps) {
+    val a = i.toFloat() / steps * 2f * PI.toFloat()
+    val r = base * (1f + depth * cos(9f * a))
+    val x = cx + r * cos(a)
+    val y = cy + r * sin(a)
+    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+  }
+  path.close()
+  return path
+}
+
+@Composable
 fun StatusCard(active: Boolean, found: Int, total: Int, onOpen: () -> Unit) {
   val color =
     if (active) {
@@ -422,14 +492,28 @@ fun StatusCard(active: Boolean, found: Int, total: Int, onOpen: () -> Unit) {
     } else {
       { ctx, tint -> AppIcons.chevronRight(ctx, tint) }
     }
+  val badge =
+    if (active) {
+      MaterialTheme.colorScheme.primaryContainer
+    } else {
+      MaterialTheme.colorScheme.errorContainer
+    }
+  val onBadge =
+    if (active) {
+      MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+      MaterialTheme.colorScheme.onErrorContainer
+    }
   val pct = if (total > 0) found.toFloat() / total else 0f
   WapCard(onClick = onOpen) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      AppIcon(
-        icon = icon,
-        tint = color,
-        modifier = Modifier.size(Dimens.IconSizeLarge),
-      )
+      MorphBadge(badge) {
+        AppIcon(
+          icon = icon,
+          tint = onBadge,
+          modifier = Modifier.size(Dimens.IconSizeLarge),
+        )
+      }
       Spacer(Modifier.width(Dimens.ItemSpacing))
       Column(Modifier.weight(1f)) {
         Text(

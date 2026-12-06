@@ -187,7 +187,9 @@ private fun TestCard(controller: WapController) {
         "Search a name, then pick who the tests talk to",
         shape,
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing)) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(Dimens.InlineSpacing),
+        ) {
           TextFieldRow(
             "",
             controller.testQuery,
@@ -351,7 +353,7 @@ private fun StepState.color(): Color =
   }
 
 @Composable
-private fun ContactRow(c: ContactResult, selected: Boolean, onSelect: () -> Unit) {
+private fun ContactRow(c: ContactResult, selected: Boolean, onSelect: () -> Unit,) {
   Row(
     Modifier.fillMaxWidth().clickable { onSelect() },
     verticalAlignment = Alignment.CenterVertically,
@@ -465,7 +467,10 @@ private fun buildReport(controller: WapController): String =
     }
     val checks = controller.statusChecks
     appendLine("methods: ${checks.count { it.found }}/${checks.size}")
-    checks.filter { !it.found }.forEach { appendLine("  ✗ ${it.name}: ${it.detail}") }
+    checks
+      .filter {
+        !it.found
+      }.forEach { appendLine("  ✗ ${it.name}: ${it.detail}") }
     if (controller.testSteps.isNotEmpty()) {
       appendLine("self test:")
       controller.testSteps.forEach {
@@ -477,6 +482,9 @@ private fun buildReport(controller: WapController): String =
   }.trim()
 
 private fun copyReport(context: Context, report: String) {
-  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+  val cm =
+    context.getSystemService(
+      Context.CLIPBOARD_SERVICE,
+    ) as ClipboardManager
   cm.setPrimaryClip(ClipData.newPlainText("WAP status", report))
 }

@@ -36,7 +36,7 @@ private const val CALL = "content call --uri content://ari.wap.bridge"
 // vertical padding of one param row, tighter than a full card
 private val ParamPadding = 12.dp
 
-private class Example(val title: String, val args: String = "",)
+private class Example(val title: String, val args: String = "")
 
 private class Param(
   val name: String,
@@ -46,7 +46,7 @@ private class Param(
   val example: String? = null,
 )
 
-private class TypeBlock(val label: String, val ts: String,)
+private class TypeBlock(val label: String, val ts: String)
 
 private class Section(
   // label on the jump chip, also the section title
@@ -414,7 +414,10 @@ private val Sections =
       chip = "set_session",
       method = "set_session",
       summary = "Pick the account every call uses by default.",
-      examples = listOf(Example("Select an account", " --extra session:s:1003")),
+      examples =
+        listOf(
+          Example("Select an account", " --extra session:s:1003"),
+        ),
       params =
         listOf(
           Param(
@@ -691,7 +694,9 @@ private fun TypeCard(block: TypeBlock) {
 
 // comments first so strings inside them are not styled twice
 private val TsToken =
-  Regex("""//[^\n]*|"[^"]*"|\btype(?= [A-Z])|\b(?:string|number|boolean|true)\b""")
+  Regex(
+    """//[^\n]*|"[^"]*"|\btype(?= [A-Z])|\b(?:string|number|boolean|true)\b""",
+  )
 
 @Composable
 private fun highlightTs(ts: String): AnnotatedString {

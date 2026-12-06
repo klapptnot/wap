@@ -51,6 +51,56 @@ final class AppIcons {
     return pathDrawable (ctx, path, color);
   }
 
+  // a square with an arrow leaving its top right corner: open a web page
+  static Drawable openInNew (Context ctx, int color) {
+    Path path = new Path ();
+    path.moveTo (19f, 19f);
+    path.lineTo (5f, 19f);
+    path.lineTo (5f, 5f);
+    path.lineTo (12f, 5f);
+    path.lineTo (12f, 3f);
+    path.lineTo (5f, 3f);
+    path.cubicTo (3.89f, 3f, 3f, 3.9f, 3f, 5f);
+    path.lineTo (3f, 19f);
+    path.cubicTo (3f, 20.1f, 3.89f, 21f, 5f, 21f);
+    path.lineTo (19f, 21f);
+    path.cubicTo (20.1f, 21f, 21f, 20.1f, 21f, 19f);
+    path.lineTo (21f, 12f);
+    path.lineTo (19f, 12f);
+    path.close ();
+    path.moveTo (14f, 3f);
+    path.lineTo (14f, 5f);
+    path.lineTo (17.59f, 5f);
+    path.lineTo (7.76f, 14.83f);
+    path.lineTo (9.17f, 16.24f);
+    path.lineTo (19f, 6.41f);
+    path.lineTo (19f, 10f);
+    path.lineTo (21f, 10f);
+    path.lineTo (21f, 3f);
+    path.close ();
+    return pathDrawable (ctx, path, color);
+  }
+
+  // angle brackets around a slash gap, the usual code glyph
+  static Drawable code (Context ctx, int color) {
+    Path path = new Path ();
+    path.moveTo (9.4f, 16.6f);
+    path.lineTo (4.8f, 12f);
+    path.lineTo (9.4f, 7.4f);
+    path.lineTo (8f, 6f);
+    path.lineTo (2f, 12f);
+    path.lineTo (8f, 18f);
+    path.close ();
+    path.moveTo (14.6f, 16.6f);
+    path.lineTo (19.2f, 12f);
+    path.lineTo (14.6f, 7.4f);
+    path.lineTo (16f, 6f);
+    path.lineTo (22f, 12f);
+    path.lineTo (16f, 18f);
+    path.close ();
+    return pathDrawable (ctx, path, color);
+  }
+
   // house, used by the home tab
   static Drawable home (Context ctx, int color) {
     Path path = new Path ();
