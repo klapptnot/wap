@@ -4,13 +4,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 // Minimal, dependency-free DEX reader.
@@ -112,25 +115,12 @@ final class Dex {
 
   private static Scan candidates (File apk) throws IOException {
     Scan scan = new Scan ();
-    try (ZipFile zip = new ZipFile (apk)) {
-      Enumeration<? extends ZipEntry> entries = zip.entries ();
-      while (entries.hasMoreElements ()) {
-        ZipEntry entry = entries.nextElement ();
-        String name = entry.getName ();
-        if (!name.startsWith ("classes") || !name.endsWith (".dex"))
-          continue;
-        byte[] data;
-        try (InputStream in = zip.getInputStream (entry)) {
-          data = readAll (in);
-        }
-        scanActivities (data, scan);
-      }
-    }
+    for (ByteBuffer dex : mapDexes (apk)) scanActivities (dex, scan);
     return scan;
   }
 
   // every anchor in this dex adds its 3x candidates, deduped by name and proto
-  private static void scanActivities (byte[] data, Scan scan) {
+  private static void scanActivities (ByteBuffer data, Scan scan) {
     Reader r = new Reader (data);
     Header h = header (r);
 
@@ -202,26 +192,15 @@ final class Dex {
 
   private static Boolean isTargetEnum (File apk, String desc)
     throws IOException {
-    try (ZipFile zip = new ZipFile (apk)) {
-      Enumeration<? extends ZipEntry> entries = zip.entries ();
-      while (entries.hasMoreElements ()) {
-        ZipEntry entry = entries.nextElement ();
-        String name = entry.getName ();
-        if (!name.startsWith ("classes") || !name.endsWith (".dex"))
-          continue;
-        byte[] data;
-        try (InputStream in = zip.getInputStream (entry)) {
-          data = readAll (in);
-        }
-        Boolean result = isTargetEnum (data, desc);
-        if (result != null)
-          return result;
-      }
+    for (ByteBuffer dex : mapDexes (apk)) {
+      Boolean result = isTargetEnum (dex, desc);
+      if (result != null)
+        return result;
     }
     return null;
   }
 
-  private static Boolean isTargetEnum (byte[] data, String desc) {
+  private static Boolean isTargetEnum (ByteBuffer data, String desc) {
     Reader r = new Reader (data);
     Header h = header (r);
     int classDef = findClassDef (r, h, desc);
@@ -293,8 +272,29 @@ final class Dex {
     int insnsSize = cr.u4 ();
     int insnsOff = cr.p;
 
+    // a method that does not end exactly on its size was misread, so its
+    // call sites are dropped instead of counted
+    Map<Integer, Integer> local = new HashMap<> ();
     int i = 0;
-    while (i < insnsSize) {
+    try {
+      i = walk (cr, insnsOff, insnsSize, local);
+    } catch (IndexOutOfBoundsException e) {
+      i = -1;
+    }
+    if (i != insnsSize)
+      return;
+    for (Map.Entry<Integer, Integer> e : local.entrySet ()) {
+      Integer old = counts.get (e.getKey ());
+      counts.put (e.getKey (), old == null ? e.getValue () : old + e.getValue ());
+    }
+  }
+
+  // returns where the walk ended, which is insnsSize when every step was right
+  private static int walk (
+    Reader cr, int insnsOff, int insnsSize, Map<Integer, Integer> counts
+  ) {
+    int i = 0;
+    while (i >= 0 && i < insnsSize) {
       int unit = cr.u2At (insnsOff + i * 2);
 
       // payloads are 4-byte aligned and are not instructions
@@ -325,6 +325,7 @@ final class Dex {
       }
       i += SIZE[op];
     }
+    return i;
   }
 
   private static Ref resolve (Reader r, Header h, int methodIdx) {
@@ -443,6 +444,104 @@ final class Dex {
     return h;
   }
 
+  private static final class Entry {
+    final String name;
+    final int method; // 0 is stored, 8 is deflated
+    final long size;
+    final long dataOff;
+
+    Entry (String name, int method, long size, long dataOff) {
+      this.name = name;
+      this.method = method;
+      this.size = size;
+      this.dataOff = dataOff;
+    }
+  }
+
+  // Stored dex files are mapped where they sit in the APK, so a scan costs the
+  // pages it touches instead of a heap copy of every dex. A deflated one has
+  // no bytes to map, so it is inflated to the heap. Mappings outlive the
+  // channel.
+  private static List<ByteBuffer> mapDexes (File apk) throws IOException {
+    List<ByteBuffer> out = new ArrayList<> ();
+    try (FileChannel ch =
+           FileChannel.open (Paths.get (apk.getPath ()), StandardOpenOption.READ)) {
+      for (Entry e : entries (ch)) {
+        ByteBuffer dex;
+        if (e.method == 0)
+          dex = ch.map (FileChannel.MapMode.READ_ONLY, e.dataOff, e.size);
+        else
+          dex = ByteBuffer.wrap (inflate (apk, e.name));
+        out.add (dex.order (ByteOrder.LITTLE_ENDIAN));
+      }
+    }
+    return out;
+  }
+
+  private static byte[] inflate (File apk, String name) throws IOException {
+    try (ZipFile zip = new ZipFile (apk);
+         InputStream in = zip.getInputStream (zip.getEntry (name))) {
+      return readAll (in);
+    }
+  }
+
+  // The dex entries from the central directory, with where their data starts.
+  // The local header has its own name and extra lengths, so it is read too.
+  private static List<Entry> entries (FileChannel ch) throws IOException {
+    long len = ch.size ();
+    int tail = (int) Math.min (len, 0xFFFF + 22);
+    ByteBuffer t = ByteBuffer.allocate (tail).order (ByteOrder.LITTLE_ENDIAN);
+    readFully (ch, t, len - tail);
+    int eocd = -1;
+    for (int i = tail - 22; i >= 0; i--) {
+      if (t.getInt (i) == 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0)
+      throw new IOException ("no end of central directory");
+    int count = t.getShort (eocd + 10) & 0xffff;
+    long cdSize = t.getInt (eocd + 12) & 0xffffffffL;
+    long cdOff = t.getInt (eocd + 16) & 0xffffffffL;
+    ByteBuffer cd = ch.map (FileChannel.MapMode.READ_ONLY, cdOff, cdSize)
+                      .order (ByteOrder.LITTLE_ENDIAN);
+
+    List<Entry> out = new ArrayList<> ();
+    int p = 0;
+    for (int i = 0; i < count; i++) {
+      if (cd.getInt (p) != 0x02014b50)
+        throw new IOException ("bad central directory");
+      int method = cd.getShort (p + 10) & 0xffff;
+      long size = cd.getInt (p + 24) & 0xffffffffL;
+      int nameLen = cd.getShort (p + 28) & 0xffff;
+      int extraLen = cd.getShort (p + 30) & 0xffff;
+      int commentLen = cd.getShort (p + 32) & 0xffff;
+      long local = cd.getInt (p + 42) & 0xffffffffL;
+      byte[] raw = new byte[nameLen];
+      for (int k = 0; k < nameLen; k++) raw[k] = cd.get (p + 46 + k);
+      String name = new String (raw, StandardCharsets.UTF_8);
+      p += 46 + nameLen + extraLen + commentLen;
+      if (!name.startsWith ("classes") || !name.endsWith (".dex"))
+        continue;
+      ByteBuffer lh = ByteBuffer.allocate (30).order (ByteOrder.LITTLE_ENDIAN);
+      readFully (ch, lh, local);
+      long dataOff =
+        local + 30 + (lh.getShort (26) & 0xffff) + (lh.getShort (28) & 0xffff);
+      out.add (new Entry (name, method, size, dataOff));
+    }
+    return out;
+  }
+
+  private static void readFully (FileChannel ch, ByteBuffer buf, long pos)
+    throws IOException {
+    while (buf.hasRemaining ()) {
+      int n = ch.read (buf, pos + buf.position ());
+      if (n < 0)
+        throw new IOException ("unexpected end of file");
+    }
+  }
+
   private static byte[] readAll (InputStream in) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream ();
     byte[] buf = new byte[8192];
@@ -466,10 +565,10 @@ final class Dex {
   }
 
   private static final class Reader {
-    final byte[] b;
+    final ByteBuffer b;
     int p;
 
-    Reader (byte[] b) {
+    Reader (ByteBuffer b) {
       this.b = b;
     }
 
@@ -478,29 +577,27 @@ final class Dex {
     }
 
     int u1 () {
-      return b[p++] & 0xff;
+      return b.get (p++) & 0xff;
     }
 
     int u2 () {
-      int v = (b[p] & 0xff) | ((b[p + 1] & 0xff) << 8);
+      int v = u2At (p);
       p += 2;
       return v;
     }
 
     int u4 () {
-      int v = (b[p] & 0xff) | ((b[p + 1] & 0xff) << 8)
-            | ((b[p + 2] & 0xff) << 16) | ((b[p + 3] & 0xff) << 24);
+      int v = b.getInt (p);
       p += 4;
       return v;
     }
 
     int u2At (int off) {
-      return (b[off] & 0xff) | ((b[off + 1] & 0xff) << 8);
+      return b.getShort (off) & 0xffff;
     }
 
     int u4At (int off) {
-      return (b[off] & 0xff) | ((b[off + 1] & 0xff) << 8)
-    | ((b[off + 2] & 0xff) << 16) | ((b[off + 3] & 0xff) << 24);
+      return b.getInt (off);
     }
 
     int uleb () {
@@ -521,6 +618,8 @@ final class Dex {
 
   static {
     java.util.Arrays.fill (SIZE, (byte) 1);
+    // binary ops (23x) are two units too: add-int through ushr-double
+    for (int op = 0x90; op <= 0xaf; op++) SIZE[op] = 2;
     int[] two = {
       0x02,
       0x05,
