@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
+// kind: 0 info, 1 ok, 2 error, 3 warning
 data class LogLine(val text: String, val kind: Int)
 
 data class UiMessage(val id: Long, val text: String)
@@ -168,7 +170,10 @@ class WapController(private val context: Context) {
           return
         }
         val msg = intent.getStringExtra("msg") ?: return
-        addLog(msg.take(settings.logChars), intent.getIntExtra("kind", 0))
+        val kind = intent.getIntExtra("kind", 0)
+        addLog(msg.take(settings.logChars), kind)
+        // warnings are rare and easy to miss in the log, so they pop up too
+        if (kind == 3) Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
       }
     }
 

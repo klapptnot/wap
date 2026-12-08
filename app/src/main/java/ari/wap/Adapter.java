@@ -27,6 +27,8 @@ final class Adapter {
   private static boolean exact = false;
   private static String featureFlagSmali = "";
   private static boolean featureFlagDynamic = false;
+  // what the last Dex search stumbled on, for the hook to report
+  private static List<String> dexWarnings = new ArrayList<> ();
 
   private Adapter () {}
 
@@ -54,6 +56,7 @@ final class Adapter {
     exact = names.versionCode == current;
     featureFlagSmali = "";
     featureFlagDynamic = false;
+    dexWarnings = new ArrayList<> ();
   }
 
   // ---- status (for the StatusScreen) ----
@@ -843,6 +846,7 @@ final class Adapter {
     if (apkPaths != null && !apkPaths.isEmpty ()) {
       try {
         Dex.Result r = Dex.find (apkPaths);
+        dexWarnings = r.warnings;
         if (r.ref != null) {
           Class<?> impl = cls (smaliToClass (r.ref.owner), cl);
           Class<?> en = cls (smaliToClass (r.ref.param), cl);
@@ -858,6 +862,10 @@ final class Adapter {
       }
     }
     return null;
+  }
+
+  static List<String> dexWarnings () {
+    return dexWarnings;
   }
 
   private static Method findMethod (Class<?> c, String name, Class<?> param) {

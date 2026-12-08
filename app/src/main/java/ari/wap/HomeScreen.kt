@@ -121,6 +121,7 @@ private fun LogCard(controller: WapController) {
               when (line.kind) {
                 1 -> MaterialTheme.colorScheme.primary
                 2 -> MaterialTheme.colorScheme.error
+                3 -> MaterialTheme.colorScheme.tertiary
                 else -> MaterialTheme.colorScheme.onSurface
               },
           )

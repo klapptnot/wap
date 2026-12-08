@@ -80,6 +80,7 @@ public class Hook extends XposedModule {
     boolean byDefault = prefs.getBoolean (Features.KEY_DEFAULT, false);
 
     Adapter.FeatureFlag ff = Adapter.featureFlag (classLoader, apkPaths ());
+    for (String w : Adapter.dexWarnings ()) report ("dex: " + w, 3);
     if (ff == null) {
       report ("hook: feature flag method not found", 2);
       return;
@@ -729,8 +730,12 @@ public class Hook extends XposedModule {
   }
 
   // logcat always, module app log box when it can be reached
+  // kinds: 0 info, 1 ok, 2 error, 3 warning (the app also toasts those)
   private void report (String text, int kind) {
-    Log.i (TAG, text);
+    if (kind == 3)
+      Log.w (TAG, text);
+    else
+      Log.i (TAG, text);
     send (new Intent (Features.ACTION_LOG)
         .putExtra ("msg", text)
         .putExtra ("kind", kind));

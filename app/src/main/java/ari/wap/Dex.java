@@ -55,17 +55,25 @@ final class Dex {
     final String error;
     final List<Ref> candidates;
     final List<String> paths;
+    // things that went wrong without stopping the search, for a toast or a log
+    final List<String> warnings;
 
-    Result (Ref ref, String error, List<Ref> candidates, List<String> paths) {
+    Result (
+      Ref ref, String error, List<Ref> candidates, List<String> paths,
+      List<String> warnings
+    ) {
       this.ref = ref;
       this.error = error;
       this.candidates = candidates;
       this.paths = paths;
+      this.warnings = warnings;
     }
   }
 
   private static final class Scan {
     boolean activityFound;
+    // methods that did not end exactly on their size, so they were not counted
+    int misread;
     final List<Ref> candidates = new ArrayList<> ();
     String detail = "";
   }
@@ -73,9 +81,11 @@ final class Dex {
   static Result find (List<String> apkPaths) {
     Scan scan = new Scan ();
     String error = null;
+    int misread = 0;
     for (String path : apkPaths) {
       try {
         scan = candidates (new File (path));
+        misread += scan.misread;
         if (scan.activityFound)
           break;
       } catch (Throwable t) {
@@ -83,23 +93,38 @@ final class Dex {
           path + ": " + t.getClass ().getSimpleName () + ": " + t.getMessage ();
       }
     }
+    List<String> warnings = new ArrayList<> ();
+    if (error != null)
+      warnings.add (error);
+    // A wrong opcode size leaves the walker off the instruction boundaries, and
+    // a clean method must end exactly on its size.
+    if (misread > 0) {
+      warnings.add (
+        misread + " methods did not decode cleanly, check the opcode sizes"
+      );
+    }
     if (!scan.activityFound) {
       return new Result (
         null,
         error != null ? error : "activity not found",
         scan.candidates,
-        apkPaths
+        apkPaths,
+        warnings
       );
     }
     if (scan.candidates.isEmpty ()) {
       return new Result (
-        null, "no 3x call; saw " + scan.detail, scan.candidates, apkPaths
+        null,
+        "no 3x call; saw " + scan.detail,
+        scan.candidates,
+        apkPaths,
+        warnings
       );
     }
     for (Ref ref : scan.candidates) {
       try {
         if (isTargetEnum (apkPaths, ref.param))
-          return new Result (ref, null, scan.candidates, apkPaths);
+          return new Result (ref, null, scan.candidates, apkPaths, warnings);
       } catch (Throwable t) {
         error = "enum " + ref.param + ": " + t.getClass ().getSimpleName ()
               + ": " + t.getMessage ();
@@ -109,7 +134,8 @@ final class Dex {
       null,
       error != null ? error : "enum check failed",
       scan.candidates,
-      apkPaths
+      apkPaths,
+      warnings
     );
   }
 
@@ -147,7 +173,8 @@ final class Dex {
         r.uleb (); // access flags
         int codeOff = r.uleb ();
         if (codeOff != 0)
-          scanCode (r, codeOff, counts);
+          if (!scanCode (r, codeOff, counts))
+            scan.misread++;
       }
 
       for (Map.Entry<Integer, Integer> e : counts.entrySet ()) {
@@ -258,7 +285,8 @@ final class Dex {
  && params.indexOf (';') == params.length () - 1;
   }
 
-  private static void scanCode (
+  // false when the method was misread and its calls were left out
+  private static boolean scanCode (
     Reader r, int codeOff, Map<Integer, Integer> counts
   ) {
     // separate reader: this must not disturb the class_data cursor
@@ -282,11 +310,12 @@ final class Dex {
       i = -1;
     }
     if (i != insnsSize)
-      return;
+      return false;
     for (Map.Entry<Integer, Integer> e : local.entrySet ()) {
       Integer old = counts.get (e.getKey ());
       counts.put (e.getKey (), old == null ? e.getValue () : old + e.getValue ());
     }
+    return true;
   }
 
   // returns where the walk ended, which is insnsSize when every step was right
