@@ -17,6 +17,7 @@ import android.util.Log;
 import androidx.core.content.IntentCompat;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -51,23 +52,61 @@ public class Hook extends XposedModule {
       // AutoSend falls back to PackageManager
     }
 
-    // select the mapping for this WhatsApp build; the adapter re-selects when
-    // the version increases
-    try {
-      Context ctx = appContext ();
-      if (ctx != null)
-        Adapter.setVersion (ctx.getPackageManager ()
-            .getPackageInfo ("com.whatsapp", 0)
-            .versionName);
-    } catch (Throwable ignored) {
-      // adapter falls back to the latest mapping
-    }
-
     SharedPreferences prefs = getRemotePreferences ("config");
     ClassLoader classLoader = param.getDefaultClassLoader ();
-    hookFeatures (classLoader, prefs);
+    resolveNames (param.getApplicationInfo (), classLoader, prefs);
     hookMessageInserts (classLoader);
     registerBridgeReceiver ();
+  }
+
+  // a known build hooks at once; any other waits for the Dex search, which
+  // runs off the main thread so WhatsApp's start is not held up
+  private void resolveNames (
+    ApplicationInfo app, ClassLoader classLoader, SharedPreferences prefs
+  ) {
+    String version = installedVersion ();
+    ApplicationInfo module = getModuleApplicationInfo ();
+    // keyed on the module install too, so new shapes search again
+    File cache = new File (
+      app.dataDir,
+      "files/wap-names-" + version + "-"
+        + Integer.toHexString (String.valueOf (module.sourceDir).hashCode ())
+    );
+    boolean ready = Adapter.load (version, cache);
+    if (ready)
+      hookFeatures (classLoader, prefs);
+    if (cache.isFile ())
+      return;
+
+    List<String> apks = new ArrayList<> ();
+    apks.add (app.sourceDir);
+    if (app.splitSourceDirs != null)
+      Collections.addAll (apks, app.splitSourceDirs);
+    new Thread (() -> {
+      for (Adapter.Note n : Adapter.search (apks, cache))
+        report (n.text, n.kind);
+      if (!ready)
+        hookFeatures (classLoader, prefs);
+    }, "wap-dex").start ();
+  }
+
+  // there is no application yet when the package loads, so fall back to the
+  // system context
+  private static String installedVersion () {
+    try {
+      Context ctx = appContext ();
+      if (ctx == null) {
+        Class<?> at = Class.forName ("android.app.ActivityThread");
+        Object thread = at.getMethod ("currentActivityThread").invoke (null);
+        ctx = (Context) at.getMethod ("getSystemContext").invoke (thread);
+      }
+      return ctx.getPackageManager ()
+        .getPackageInfo ("com.whatsapp", 0)
+        .versionName;
+    } catch (Throwable t) {
+      Log.w (TAG, "version lookup failed", t);
+      return "";
+    }
   }
 
   private void hookFeatures (ClassLoader classLoader, SharedPreferences prefs) {
@@ -79,8 +118,7 @@ public class Hook extends XposedModule {
         .keySet ();
     boolean byDefault = prefs.getBoolean (Features.KEY_DEFAULT, false);
 
-    Adapter.FeatureFlag ff = Adapter.featureFlag (classLoader, apkPaths ());
-    for (String w : Adapter.dexWarnings ()) report ("dex: " + w, 3);
+    Adapter.FeatureFlag ff = Adapter.featureFlag (classLoader);
     if (ff == null) {
       report ("hook: feature flag method not found", 2);
       return;
@@ -126,24 +164,6 @@ public class Hook extends XposedModule {
         2
       );
     }
-  }
-
-  private List<String> apkPaths () {
-    List<String> paths = new ArrayList<> ();
-    try {
-      Context ctx = appContext ();
-      if (ctx != null) {
-        ApplicationInfo ai =
-          ctx.getPackageManager ().getApplicationInfo ("com.whatsapp", 0);
-        if (ai.sourceDir != null)
-          paths.add (ai.sourceDir);
-        if (ai.splitSourceDirs != null)
-          Collections.addAll (paths, ai.splitSourceDirs);
-      }
-    } catch (Throwable ignored) {
-      // no apk paths; the static mapping is still tried
-    }
-    return paths;
   }
 
   // every message insert goes through requery's SQLiteDatabase; hook it and

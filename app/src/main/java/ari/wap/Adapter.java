@@ -1,62 +1,155 @@
 package ari.wap;
 
 import android.content.Context;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/**
- * Version-aware adapter over the obfuscated WhatsApp names.
- *
- * <p>Call any wrapper; it initialises the adapter on first use and re-selects
- * the mapping when WhatsApp's version increases:
- *
- * <pre>if (current &gt; lastVersion) updateNames();</pre>
- *
- * <p>All reflection lives here; {@link Names} holds the data. The feature-flag
- * method is resolved from the static mapping first and then, if that fails, by
- * the {@link Dex} shape search (the same search the Settings screen uses).
- */
+// Version-aware adapter over the obfuscated WhatsApp names. All reflection
+// lives here; Names holds the tables and the shapes.
+//
+// A verified build uses its table and is checked once against a Dex search.
+// Any other build uses the search alone, cached when nothing was missing.
 final class Adapter {
   private static Names names;
-  private static int lastVersion = -1;
   private static String versionName = "";
-  private static boolean exact = false;
+  private static String source = "none";  // table, dex or none
+  private static boolean pending = false; // a search that names() waits for
   private static String featureFlagSmali = "";
-  private static boolean featureFlagDynamic = false;
-  // what the last Dex search stumbled on, for the hook to report
-  private static List<String> dexWarnings = new ArrayList<> ();
 
   private Adapter () {}
 
   // ---- version handling ----
 
-  /** Called by the hook with WhatsApp's {@code versionName}. */
   static synchronized void setVersion (String name) {
     versionName = name == null ? "" : name;
-    names (); // triggers the update check
+    Names table = Names.forVersion (Names.parseVersion (versionName));
+    names =
+      table != null ? table : Names.from (versionName, Collections.emptyMap ());
+    source = table != null ? "table" : "none";
+    featureFlagSmali = "";
   }
 
   static synchronized Names names () {
-    int current = Names.parseVersion (versionName);
-    if (current <= 0)
-      current = Names.LATEST.versionCode;
-    if (current > lastVersion) {
-      updateNames (current);
+    while (pending) {
+      try {
+        Adapter.class.wait ();
+      } catch (InterruptedException e) {
+        Thread.currentThread ().interrupt ();
+        break;
+      }
     }
+    if (names == null)
+      setVersion (versionName);
     return names;
   }
 
-  private static void updateNames (int current) {
-    names = Names.forVersion (current);
-    lastVersion = current;
-    exact = names.versionCode == current;
-    featureFlagSmali = "";
-    featureFlagDynamic = false;
-    dexWarnings = new ArrayList<> ();
+  // false when there is nothing to use until search() has run
+  static synchronized boolean load (String version, File cache) {
+    setVersion (version);
+    if (source.equals ("table"))
+      return true;
+    if (cache.isFile ()) {
+      Properties p = new Properties ();
+      try (InputStream in = new FileInputStream (cache)) {
+        p.load (in);
+        Map<String, String> values = new LinkedHashMap<> ();
+        for (String k : p.stringPropertyNames ())
+          values.put (k, p.getProperty (k));
+        names = Names.from (versionName, values);
+        source = "dex";
+        return true;
+      } catch (Exception e) {
+        cache.delete ();
+      }
+    }
+    pending = true;
+    return false;
+  }
+
+  // a report line and its kind for Hook.report
+  static final class Note {
+    final String text;
+    final int kind;
+
+    Note (String text, int kind) {
+      this.text = text;
+      this.kind = kind;
+    }
+  }
+
+  // resolves a build with no table, or verifies one that has it. A result with
+  // nothing missing or different is cached, so it runs once per build
+  static List<Note> search (List<String> apkPaths, File cache) {
+    List<Note> out = new ArrayList<> ();
+    try {
+      Names table = Names.forVersion (Names.parseVersion (versionName));
+      Names.Found found = Names.search (Dex.open (apkPaths));
+      for (String w : found.warnings) out.add (new Note ("dex: " + w, 3));
+
+      List<String> missing = new ArrayList<> ();
+      found.missing.forEach ((k, why) -> missing.add (k + " (" + why + ")"));
+      List<String> differs = new ArrayList<> ();
+      String head;
+      if (table != null) {
+        int verified = 0;
+        for (Map.Entry<String, String> e : table.toMap ().entrySet ()) {
+          String v = found.values.get (e.getKey ());
+          if (e.getValue ().equals (v))
+            verified++;
+          else if (v != null)
+            differs.add (e.getKey () + " " + e.getValue () + "/" + v);
+        }
+        head = "table, dex verified " + verified;
+      } else {
+        synchronized (Adapter.class) {
+          names = Names.from (versionName, found.values);
+          source = "dex";
+        }
+        head = "dex found " + found.values.size ();
+      }
+
+      boolean clean = missing.isEmpty () && differs.isEmpty ();
+      out.add (new Note (
+        "dex: " + versionName + " " + head + ", missing " + missing.size ()
+          + (missing.isEmpty () ? "" : " " + missing)
+          + (differs.isEmpty () ? "" : ", differs " + differs),
+        clean ? 1 : 3
+      ));
+
+      if (clean && !versionName.isEmpty ()) {
+        Properties p = new Properties ();
+        p.putAll (found.values);
+        cache.getParentFile ().mkdirs ();
+        try (OutputStream o = new FileOutputStream (cache)) {
+          p.store (o, versionName);
+        }
+      }
+    } catch (Throwable t) {
+      out.add (new Note (
+        "dex: search failed, " + t.getClass ().getSimpleName () + ": "
+          + t.getMessage (),
+        3
+      ));
+    } finally {
+      synchronized (Adapter.class) {
+        pending = false;
+        Adapter.class.notifyAll ();
+      }
+    }
+    return out;
   }
 
   // ---- status (for the StatusScreen) ----
@@ -67,9 +160,9 @@ final class Adapter {
     try {
       o.put ("version", versionName);
       o.put ("mapping", n.version);
-      o.put ("exact", exact);
+      o.put ("exact", source.equals ("table"));
       o.put ("featureFlag", featureFlagSmali);
-      o.put ("featureFlagDynamic", featureFlagDynamic);
+      o.put ("featureFlagDynamic", source.equals ("dex"));
       o.put ("defaultSmali", defaultSmali ());
       o.put ("reactionSender", n.reactionSender);
       o.put ("imageSender", n.imageSender);
@@ -89,9 +182,11 @@ final class Adapter {
     return o.toString ();
   }
 
-  /** The static feature-flag signature for the current mapping. */
+  // The static feature-flag signature for the current mapping.
   static String defaultSmali () {
     Names n = names ();
+    if (n.featureFlagImpl == null || n.featureFlagEnum == null)
+      return "";
     return n.featureFlagImpl + "->" + n.mFeatureFlag + "(L"
   + n.featureFlagEnum.replace ('.', '/') + ";)Z";
   }
@@ -113,18 +208,6 @@ final class Adapter {
   static List<Check> checks (ClassLoader cl) {
     Names n = names ();
     List<Check> out = new ArrayList<> ();
-    out.add (checkClass (cl, "Service locator", n.serviceLocator));
-    out.add (checkMethod (
-      cl, "Service locator A00", n.serviceLocator, n.mLocator, int.class
-    ));
-    out.add (checkClass (cl, "Provider wrapper", n.providerWrapper));
-    out.add (checkMethod (
-      cl,
-      "Provider wrapper unwrap",
-      n.providerWrapper,
-      n.mUnwrap,
-      classOrNull (cl, n.providerWrapper)
-    ));
     out.add (checkClass (cl, "Service locator impl", n.serviceLocatorImpl));
     out.add (checkMethod (
       cl,
@@ -150,16 +233,6 @@ final class Adapter {
       cl,
       "Main factory A00",
       n.mainFactory,
-      n.mLocator,
-      int.class,
-      classOrNull (cl, n.componentInterface),
-      Object.class
-    ));
-    out.add (checkClass (cl, "Media factory", n.mediaFactory));
-    out.add (checkMethod (
-      cl,
-      "Media factory A00",
-      n.mediaFactory,
       n.mLocator,
       int.class,
       classOrNull (cl, n.componentInterface),
@@ -191,10 +264,7 @@ final class Adapter {
       boolean.class
     ));
     out.add (checkClass (cl, "FMessage", n.fMessage));
-    out.add (checkField (cl, "FMessage from_me", n.fMessage, n.fFromMe));
     out.add (checkField (cl, "FMessage sender", n.fMessage, n.fSenderJid));
-    out.add (checkField (cl, "FMessage type", n.fMessage, n.fType));
-    out.add (checkField (cl, "FMessage timestamp", n.fMessage, n.fTimestamp));
     out.add (checkField (cl, "FMessage row id", n.fMessage, n.fRowId));
     out.add (checkClass (cl, "Text FMessage", n.textFMessage));
     out.add (checkConstructor (
@@ -250,16 +320,9 @@ final class Adapter {
       classOrNull (cl, n.fMessage)
     ));
     out.add (checkClass (cl, "Send method", n.sendMethod));
-    out.add (checkMethod (
-      cl,
-      "Send method A03",
-      n.sendMethod,
-      n.mSend,
-      classOrNull (cl, n.fMessage),
-      Integer.class,
-      Runnable.class,
-      boolean.class,
-      boolean.class
+    // parameters get added in the middle between builds, so only the count
+    out.add (checkMethodCount (
+      cl, "Send method", n.sendMethod, n.mSend, paramCount (cl, n)
     ));
     out.add (checkClass (cl, "Message loader", n.messageLoader));
     out.add (checkMethod (
@@ -294,22 +357,6 @@ final class Adapter {
       boolean.class,
       boolean.class
     ));
-    out.add (checkClass (cl, "Media quality params", n.mediaQualityParams));
-    out.add (checkConstructor (
-      cl,
-      "Media quality params ctor",
-      n.mediaQualityParams,
-      classOrNull (cl, n.qualityEnum),
-      Integer.class,
-      String.class,
-      String.class,
-      String.class,
-      boolean.class
-    ));
-    out.add (checkClass (cl, "Quality enum", n.qualityEnum));
-    out.add (
-      checkField (cl, "Quality default", n.qualityEnum, n.fQualityDefault)
-    );
     out.add (checkClass (cl, "Media params", n.mediaParams));
     out.add (checkClass (cl, "BpH", n.bpH));
     out.add (checkClass (cl, "Text send context", n.textSendContext));
@@ -325,6 +372,19 @@ final class Adapter {
       android.content.Intent.class
     ));
     return out;
+  }
+
+  private static int paramCount (ClassLoader cl, Names n) {
+    Class<?> c = classOrNull (cl, n.sendMethod);
+    Class<?> message = classOrNull (cl, n.fMessage);
+    if (c != null) {
+      for (Method m : c.getDeclaredMethods ()) {
+        if (m.getName ().equals (n.mSend) && m.getParameterCount () > 0
+            && m.getParameterTypes ()[0] == message)
+          return m.getParameterCount ();
+      }
+    }
+    return -1;
   }
 
   static String checksJson (ClassLoader cl) {
@@ -433,24 +493,20 @@ final class Adapter {
     return Class.forName (name, false, cl);
   }
 
-  /** locator.A00(id) -> wrapper; wrapper.mUnwrap(wrapper) -> sender. */
-  private static Object provider (
-    String locator, String wrapper, int id, ClassLoader cl
-  ) throws Exception {
+  // impl.A00(id) -> provider; provider.get() -> sender
+  private static Object service (int id, ClassLoader cl) throws Exception {
     Names n = names ();
-    Class<?> l = cls (locator, cl);
-    Object u = l.getMethod (n.mLocator, int.class).invoke (null, id);
-    Class<?> w = cls (wrapper, cl);
-    return w.getMethod (n.mUnwrap, w).invoke (null, u);
+    Object p = cls (n.serviceLocatorImpl, cl)
+                 .getMethod (n.mLocator, int.class)
+                 .invoke (null, known (id));
+    return p.getClass ().getMethod ("get").invoke (p);
   }
 
-  /** impl.A00(id) -> provider; provider.get() -> sender. */
-  private static Object service (String impl, int id, ClassLoader cl)
-    throws Exception {
-    Names n = names ();
-    Object p =
-      cls (impl, cl).getMethod (n.mLocator, int.class).invoke (null, id);
-    return p.getClass ().getMethod ("get").invoke (p);
+  // 0 is an id that was never found, and would build something unrelated
+  private static int known (int id) throws Exception {
+    if (id == 0)
+      throw new Exception ("provider id unknown for this build");
+    return id;
   }
 
   static Object jid (String raw, ClassLoader cl) throws Exception {
@@ -506,8 +562,7 @@ final class Adapter {
     ClassLoader cl, String rawJid, String id, boolean fromMe, String emoji
   ) throws Exception {
     Names n = names ();
-    Object sender =
-      provider (n.serviceLocator, n.providerWrapper, n.idReaction, cl);
+    Object sender = service (n.idReaction, cl);
     if (sender == null)
       throw new Exception ("reaction sender unavailable");
     Object jid = jid (rawJid, cl);
@@ -515,7 +570,6 @@ final class Adapter {
       throw new Exception ("bad jid");
     Object key = messageKey (jid, id, fromMe, cl);
     Object msg = textMessage (key, 0, System.currentTimeMillis (), cl);
-    setField (msg, n.fFromMe, fromMe, cl);
     setField (msg, n.fSenderJid, jid, cl);
     cls (n.reactionSender, cl)
       .getMethod (
@@ -533,7 +587,7 @@ final class Adapter {
     Names n = names ();
     Object store = cls (n.serviceLocatorImpl, cl)
                      .getMethod (n.mServiceGet, int.class)
-                     .invoke (null, n.idMediaStore);
+                     .invoke (null, known (n.idMediaStore));
     if (store == null)
       throw new Exception ("media store unavailable");
     String uuid = UUID.randomUUID ().toString ();
@@ -560,7 +614,7 @@ final class Adapter {
     String session
   ) throws Exception {
     Names n = names ();
-    Object sender = service (n.serviceLocatorImpl, n.idDocument, cl);
+    Object sender = service (n.idDocument, cl);
     if (sender == null)
       throw new Exception ("media sender unavailable");
     Object uri = Class.forName ("android.net.Uri", false, cl)
@@ -611,24 +665,10 @@ final class Adapter {
     List<Object> recipients
   ) throws Exception {
     Names n = names ();
-    Object sender =
-      provider (n.serviceLocator, n.providerWrapper, n.idImage, cl);
+    Object sender = service (n.idImage, cl);
     if (sender == null)
       throw new Exception ("image sender unavailable");
-    Class<?> qualityCls = cls (n.qualityEnum, cl);
-    Object quality = qualityCls.getField (n.fQualityDefault).get (null);
-    Class<?> qualityParamsCls = cls (n.mediaQualityParams, cl);
-    Object qualityParams =
-      qualityParamsCls
-        .getConstructor (
-          qualityCls,
-          Integer.class,
-          String.class,
-          String.class,
-          String.class,
-          boolean.class
-        )
-        .newInstance (quality, null, null, null, null, false);
+    // the AiMetadataInfo argument stays null: this is not an AI image
     // the caption travels in args[10]; the URI query parameter is used for
     // mentions
     if (caption != null && !caption.isEmpty ()) {
@@ -670,7 +710,6 @@ final class Adapter {
       Object[] args = new Object[n.imageSendParams];
       args[0] = uri;
       args[n.imgParams] = params;
-      args[n.imgQuality] = qualityParams;
       args[n.imgCaption] = caption;
       args[n.imgRecipients] = recipients;
       args[n.imgEmptyList] = new ArrayList<> ();
@@ -700,7 +739,7 @@ final class Adapter {
     Object sender =
       cls (n.mainFactory, cl)
         .getMethod (n.mLocator, int.class, componentCls, Object.class)
-        .invoke (null, n.idText, component, null);
+        .invoke (null, known (n.idText), component, null);
     if (sender == null)
       throw new Exception ("text sender unavailable");
     Object quoted = null;
@@ -756,7 +795,7 @@ final class Adapter {
         Object loader =
           cls (n.mainFactory, cl)
             .getMethod (n.mLocator, int.class, componentCls, Object.class)
-            .invoke (null, n.idQuoteLoader, component, null);
+            .invoke (null, known (n.idQuoteLoader), component, null);
         if (loader != null) {
           Object msg = loader.getClass ()
                          .getMethod (n.mQuoteLoad, long.class)
@@ -794,10 +833,7 @@ final class Adapter {
       return null;
     Object key = messageKey (jid, keyId, fromMe, cl);
     Object msg = textMessage (key, type, timestamp, cl);
-    setField (msg, n.fFromMe, fromMe, cl);
     setField (msg, n.fSenderJid, jid, cl);
-    setField (msg, n.fType, type, cl);
-    setField (msg, n.fTimestamp, timestamp, cl);
     if (rowId > 0)
       setField (msg, n.fRowId, rowId, cl);
     if (text != null && !text.isEmpty ()) {
@@ -808,7 +844,7 @@ final class Adapter {
     return msg;
   }
 
-  // ---- feature flag (static mapping, then Dex dynamic search) ----
+  // ---- feature flag ----
 
   static final class FeatureFlag {
     final Method method;
@@ -826,46 +862,19 @@ final class Adapter {
     }
   }
 
-  static FeatureFlag featureFlag (ClassLoader cl, List<String> apkPaths) {
+  static FeatureFlag featureFlag (ClassLoader cl) {
     Names n = names ();
-    // 1. static mapping
     try {
       Class<?> impl = cls (n.featureFlagImpl, cl);
       Class<?> en = cls (n.featureFlagEnum, cl);
       Method m = findMethod (impl, n.mFeatureFlag, en);
-      if (m != null) {
-        featureFlagSmali = n.featureFlagImpl + "->" + n.mFeatureFlag + "(L"
-                         + n.featureFlagEnum.replace ('.', '/') + ";)Z";
-        featureFlagDynamic = false;
-        return new FeatureFlag (m, en, featureFlagSmali, false);
-      }
-    } catch (Throwable ignored) {
-      // fall through to the Dex search
+      if (m == null)
+        return null;
+      featureFlagSmali = defaultSmali ();
+      return new FeatureFlag (m, en, featureFlagSmali, source.equals ("dex"));
+    } catch (Throwable t) {
+      return null;
     }
-    // 2. dynamic search
-    if (apkPaths != null && !apkPaths.isEmpty ()) {
-      try {
-        Dex.Result r = Dex.find (apkPaths);
-        dexWarnings = r.warnings;
-        if (r.ref != null) {
-          Class<?> impl = cls (smaliToClass (r.ref.owner), cl);
-          Class<?> en = cls (smaliToClass (r.ref.param), cl);
-          Method m = findMethod (impl, r.ref.name, en);
-          if (m != null) {
-            featureFlagSmali = r.ref.smali ();
-            featureFlagDynamic = true;
-            return new FeatureFlag (m, en, featureFlagSmali, true);
-          }
-        }
-      } catch (Throwable ignored) {
-        // no dynamic match
-      }
-    }
-    return null;
-  }
-
-  static List<String> dexWarnings () {
-    return dexWarnings;
   }
 
   private static Method findMethod (Class<?> c, String name, Class<?> param) {
@@ -881,14 +890,5 @@ final class Adapter {
       }
     }
     return null;
-  }
-
-  private static String smaliToClass (String smali) {
-    String s = smali;
-    if (s.startsWith ("L"))
-      s = s.substring (1);
-    if (s.endsWith (";"))
-      s = s.substring (0, s.length () - 1);
-    return s.replace ('/', '.');
   }
 }

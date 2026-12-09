@@ -133,7 +133,7 @@ private fun SummaryCard(controller: WapController, found: Int, total: Int) {
       Spacer(Modifier.height(Dimens.InlineSpacing))
       Text(
         "WhatsApp ${m.version.ifEmpty { "?" }} · mapping ${m.mapping}" +
-          (if (m.exact) "" else " (fallback)"),
+          (if (m.exact) "" else " (no table)"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -462,7 +462,7 @@ private fun buildReport(controller: WapController): String =
     if (m != null) {
       appendLine(
         "whatsapp: ${m.version.ifEmpty { "?" }} · mapping ${m.mapping}" +
-          (if (m.exact) "" else " (fallback)"),
+          (if (m.exact) "" else " (no table)"),
       )
     }
     val checks = controller.statusChecks
