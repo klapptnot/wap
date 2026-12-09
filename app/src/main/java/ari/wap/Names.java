@@ -25,30 +25,33 @@ final class Names {
   final String appComponent;       // X.05m
   final String componentInterface; // X.05l
   final String mainFactory;        // X.5Yn
-  final String mediaStore;         // X.GO4 (shared_media_ids store)
-  final String mediaAuthority;     // com.whatsapp.provider.media
-  final String jid;                // X.0CA
-  final String jidParser;          // X.0CI
-  final String messageKey;         // X.1Ye
-  final String fMessage;           // X.19o
-  final String textFMessage;       // X.19q
-  final String textMessage;        // X.1Z8 (concrete text message)
-  final String reactionSender;     // X.6od
-  final String imageSender;        // X.7Y7
-  final String documentSender;     // X.8hY
-  final String mediaSendParams;    // X.8jo
-  final String mediaParams;        // X.9dL
-  final String bpH;                // X.8Zf
-  final String textSender;         // X.5j3
-  final String textSendContext;    // X.6mp
-  final String quoteBuilder;       // X.1Vj
-  final String sendMethod;         // X.0WF
-  final String messageLoader;      // X.5Yk
-  final String messageStore;       // X.0UB
-  final String quoteLoader;        // X.6bV
-  final String quoteBundleParser;  // X.6Zm
-  final String featureFlagImpl;    // X.0my
-  final String featureFlagEnum;    // X.14T
+  final String quoteFactory;   // X.5QM (factory that instantiates quoteLoader)
+  final String mediaStore;     // X.GO4 (shared_media_ids store)
+  final String mediaAuthority; // com.whatsapp.provider.media
+  final String jid;            // X.0CA
+  final String jidParser;      // X.0CI
+  final String messageKey;     // X.1Ye
+  final String fMessage;       // X.19o
+  final String textFMessage;   // X.19q
+  final String textMessage;    // X.1Z8 (concrete text message)
+  final String
+    quoteMessage; // X.7V3 (concrete X.1a5 subclass used by the quote builder)
+  final String reactionSender;    // X.6od
+  final String imageSender;       // X.7Y7
+  final String documentSender;    // X.8hY
+  final String mediaSendParams;   // X.8jo
+  final String mediaParams;       // X.9dL
+  final String bpH;               // X.8Zf
+  final String textSender;        // X.5j3
+  final String textSendContext;   // X.6mp
+  final String quoteBuilder;      // X.1Vj
+  final String sendMethod;        // X.0WF
+  final String messageLoader;     // X.5Yk
+  final String messageStore;      // X.0UB
+  final String quoteLoader;       // X.6bV
+  final String quoteBundleParser; // X.6Zm
+  final String featureFlagImpl;   // X.0my
+  final String featureFlagEnum;   // X.14T
 
   // ---- methods ----
   final String mLocator;       // A00
@@ -124,6 +127,7 @@ final class Names {
     appComponent = b.appComponent;
     componentInterface = b.componentInterface;
     mainFactory = b.mainFactory;
+    quoteFactory = b.quoteFactory;
     mediaStore = b.mediaStore;
     mediaAuthority = b.mediaAuthority;
     jid = b.jid;
@@ -132,6 +136,7 @@ final class Names {
     fMessage = b.fMessage;
     textFMessage = b.textFMessage;
     textMessage = b.textMessage;
+    quoteMessage = b.quoteMessage;
     reactionSender = b.reactionSender;
     imageSender = b.imageSender;
     documentSender = b.documentSender;
@@ -210,10 +215,11 @@ final class Names {
     final int versionCode;
 
     String serviceLocatorImpl;
-    String appComponent, componentInterface, mainFactory;
+    String appComponent, componentInterface, mainFactory, quoteFactory;
     String mediaStore, mediaAuthority;
     String jid, jidParser, messageKey, fMessage, textFMessage;
     String textMessage;
+    String quoteMessage;
     String reactionSender, imageSender, documentSender;
     String mediaSendParams, mediaParams, bpH;
     String textSender, textSendContext, quoteBuilder, sendMethod;
@@ -255,6 +261,10 @@ final class Names {
       mainFactory = v;
       return this;
     }
+    Builder quoteFactory (String v) {
+      quoteFactory = v;
+      return this;
+    }
     Builder mediaStore (String v) {
       mediaStore = v;
       return this;
@@ -285,6 +295,10 @@ final class Names {
     }
     Builder textMessage (String v) {
       textMessage = v;
+      return this;
+    }
+    Builder quoteMessage (String v) {
+      quoteMessage = v;
       return this;
     }
     Builder reactionSender (String v) {
@@ -684,6 +698,8 @@ final class Names {
     private static final String S_SEND = "SendMessageMethods/sending message: ";
     private static final String S_DB =
       "FMessageDatabase/getAvailableMessageFromDatabase/key";
+    // the non-deprecated quote loader reads available_message_view
+    private static final String S_QUOTE_DB = "GET_AVAILABLE_INSTANT_BY_ROW_ID";
     private static final String S_BUNDLE = "extra_quoted_message_bundle";
     private static final String S_FLAG = "APP_THEMES";
     private static final String S_SHA = "SHA-256";
@@ -829,6 +845,7 @@ final class Names {
         S_QUOTE,
         S_SEND,
         S_DB,
+        S_QUOTE_DB,
         S_BUNDLE,
         S_FLAG,
         S_SHA,
@@ -922,14 +939,17 @@ final class Names {
        Arrays.asList ("Ljava/lang/Integer;", "Ljava/lang/Runnable;", "Z", "Z")
      );
       });
-      find (
-        "quoteLoader",
-        ()
-          -> filter (
-            dex.declaring (get ("fMessage"), "J"),
-            c -> c.methods.size () == 2 && c.superName.equals (OBJECT)
-          )
-      );
+      find ("quoteLoader", () -> {
+        // prefer the loader that reads available_message_view; the deprecated
+        // two-method loader returns a generic message class
+        Set<String> byDb = using (S_QUOTE_DB);
+        if (!byDb.isEmpty ())
+          return byDb;
+        return filter (
+          dex.declaring (get ("fMessage"), "J"),
+          c -> c.methods.size () == 2 && c.superName.equals (OBJECT)
+        );
+      });
       method (
         "mQuoteLoad", "quoteLoader", m -> m.takes (get ("fMessage"), "J")
       );
@@ -1056,6 +1076,25 @@ final class Names {
         return filter (
           new LinkedHashSet<> (rets), c -> c.superName.equals (get ("fMessage"))
         );
+      });
+      // the quote builder creates a concrete X.1a5 subclass for the quote; the
+      // loader can return an image class, which the builder cannot cast
+      find ("quoteMessage", () -> {
+        Dex.Method m =
+          cls ("quoteBuilder").method ("V", get ("fMessage"), get ("fMessage"));
+        if (m == null)
+          return new ArrayList<> ();
+        List<String> found = new ArrayList<> ();
+        for (Dex.Insn i : dex.code (m)) {
+          if (!i.isNew () || i.ref == null)
+            continue;
+          Dex.Cls c = dex.cls (i.ref);
+          if (c == null || (c.flags & Dex.ABSTRACT) != 0)
+            continue;
+          if (hasCtor (c, get ("messageKey"), "I", "J"))
+            found.add (i.ref);
+        }
+        return found.isEmpty () ? found : Arrays.asList (found.get (0));
       });
       find ("mediaSendParams", () -> using (S_PARAMS));
       step (() -> {
@@ -1189,6 +1228,17 @@ final class Names {
       );
     }
 
+    private boolean hasCtor (Dex.Cls c, String... params) {
+      for (Dex.Cls k = c; k != null; k = dex.cls (k.superName)) {
+        for (Dex.Method m : k.methods) {
+          if (m.name.equals ("<init>")
+              && m.params.equals (Arrays.asList (params)))
+            return true;
+        }
+      }
+      return false;
+    }
+
     private static Dex.Method only (Dex.Cls c, Test test) {
       List<Dex.Method> found = methods (c, test);
       if (found.size () != 1)
@@ -1265,22 +1315,32 @@ final class Names {
           cases (d).forEach ((key, refs) -> {
             for (String r : refs) {
               int arrow = r.indexOf ("->");
-              if (arrow > 0 && made.containsKey (r.substring (0, arrow)))
-                selectors
-                  .computeIfAbsent (
-                    r.substring (0, arrow), x -> new LinkedHashSet<> ()
-                  )
+              // refs are LX/Foo;->..., descriptors are LX/Foo;
+              String owner = arrow > 0 ? r.substring (0, arrow) : r;
+              if (arrow > 0 && made.containsKey (owner))
+                selectors.computeIfAbsent (owner, x -> new LinkedHashSet<> ())
                   .add (key);
             }
           });
         }
       });
-      // sendText and loadQuoted call this factory directly
+      // sendText calls this factory directly
       find ("mainFactory", () -> {
         List<String> found = new ArrayList<> ();
         made.forEach ((f, c) -> {
           if (c.values ().stream ().anyMatch (
                 r -> r.contains (get ("textSender"))
+              ))
+            found.add (f);
+        });
+        return found;
+      });
+      // loadQuoted uses the factory that instantiates the quote loader
+      find ("quoteFactory", () -> {
+        List<String> found = new ArrayList<> ();
+        made.forEach ((f, c) -> {
+          if (c.values ().stream ().anyMatch (
+                r -> r.contains (get ("quoteLoader"))
               ))
             found.add (f);
         });
@@ -1356,6 +1416,7 @@ final class Names {
       .appComponent ("X.05l")
       .componentInterface ("X.05k")
       .mainFactory ("X.8fl")
+      .quoteFactory ("X.8fl")
       .mediaStore ("X.EAH")
       .mediaAuthority ("com.whatsapp.provider.media")
       .jid ("X.0CG")
@@ -1364,6 +1425,7 @@ final class Names {
       .fMessage ("X.17h")
       .textFMessage ("X.17l")
       .textMessage ("X.1Z2")
+      .quoteMessage ("X.1Z2")
       .reactionSender ("X.GmD")
       .imageSender ("X.AjG")
       .documentSender ("X.Blo")
@@ -1444,6 +1506,7 @@ final class Names {
       .appComponent ("X.05m")
       .componentInterface ("X.05l")
       .mainFactory ("X.5Yn")
+      .quoteFactory ("X.5Yn")
       .mediaStore ("X.GO4")
       .mediaAuthority ("com.whatsapp.provider.media")
       .jid ("X.0CA")
@@ -1452,6 +1515,7 @@ final class Names {
       .fMessage ("X.19o")
       .textFMessage ("X.19q")
       .textMessage ("X.1Z8")
+      .quoteMessage ("X.1Z8")
       .reactionSender ("X.6od")
       .imageSender ("X.7Y7")
       .documentSender ("X.8hY")

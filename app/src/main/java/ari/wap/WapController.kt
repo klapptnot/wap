@@ -151,7 +151,8 @@ class WapController(private val context: Context) {
   val testTarget: ContactResult?
     get() = contactResults.getOrNull(testTargetIndex)
 
-  @Volatile private var testStop = false
+  @Volatile
+  private var testStop = false
 
   var mapping by mutableStateOf<MappingStatus?>(null)
     private set
@@ -656,6 +657,26 @@ class WapController(private val context: Context) {
         }
       },
       "wap-status",
+    ).start()
+  }
+
+  fun rescan() {
+    val remote = remote() ?: return
+    addLog("rescan: started", 0)
+    Thread(
+      {
+        val res = Bridge.rescan(context.applicationContext, remote)
+        val err = res.getString(Bridge.EXTRA_ERROR)
+        main.post {
+          if (err != null) {
+            addLog("rescan: $err", 2)
+          } else {
+            addLog("rescan: done", 1)
+          }
+          refreshStatus()
+        }
+      },
+      "wap-rescan",
     ).start()
   }
 

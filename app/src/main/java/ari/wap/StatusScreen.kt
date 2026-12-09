@@ -159,6 +159,11 @@ private fun SummaryCard(controller: WapController, found: Int, total: Int) {
         modifier = Modifier.weight(1f),
       ) { Text("Copy report") }
     }
+    Spacer(Modifier.height(Dimens.InlineSpacing))
+    OutlinedButton(
+      onClick = { controller.rescan() },
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text("Rescan names") }
     if (!controller.active) {
       Spacer(Modifier.height(Dimens.InlineSpacing))
       OutlinedButton(

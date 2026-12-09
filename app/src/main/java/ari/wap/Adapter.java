@@ -70,6 +70,15 @@ final class Adapter {
           values.put (k, p.getProperty (k));
         names = Names.from (versionName, values);
         source = "dex";
+        // a cache written by an older build can be missing provider ids; a
+        // missing id makes the quote path fall back to the wrong class
+        if (names.idReaction == 0 || names.idImage == 0 || names.idDocument == 0
+            || names.idQuoteLoader == 0 || names.idText == 0
+            || names.idMediaStore == 0) {
+          cache.delete ();
+          pending = true;
+          return false;
+        }
         return true;
       } catch (Exception e) {
         cache.delete ();
@@ -530,7 +539,12 @@ final class Adapter {
     throws Exception {
     Names n = names ();
     Class<?> keyCls = cls (n.messageKey, cl);
-    Class<?> msgCls = cls (n.textMessage, cl);
+    // the quote builder casts the quoted message to X.1a5; use the concrete
+    // subclass it creates, falling back to the text sender's class
+    String name = n.quoteMessage == null || n.quoteMessage.isEmpty ()
+                  ? n.textMessage
+                  : n.quoteMessage;
+    Class<?> msgCls = cls (name, cl);
     return msgCls.getConstructor (keyCls, int.class, long.class)
       .newInstance (key, type, ts);
   }
@@ -569,7 +583,11 @@ final class Adapter {
     if (jid == null)
       throw new Exception ("bad jid");
     Object key = messageKey (jid, id, fromMe, cl);
-    Object msg = textMessage (key, 0, System.currentTimeMillis (), cl);
+    // the reaction sender needs a concrete message with a public ctor; the
+    // quote class (X.7V3) has none, so use the text sender's class
+    Object msg = cls (n.textMessage, cl)
+                   .getConstructor (cls (n.messageKey, cl), int.class, long.class)
+                   .newInstance (key, 0, System.currentTimeMillis ());
     setField (msg, n.fSenderJid, jid, cl);
     cls (n.reactionSender, cl)
       .getMethod (
@@ -793,7 +811,7 @@ final class Adapter {
                              .getMethod (n.mComponentGet, Context.class)
                              .invoke (null, app);
         Object loader =
-          cls (n.mainFactory, cl)
+          cls (n.quoteFactory, cl)
             .getMethod (n.mLocator, int.class, componentCls, Object.class)
             .invoke (null, known (n.idQuoteLoader), component, null);
         if (loader != null) {
@@ -802,8 +820,43 @@ final class Adapter {
                          .invoke (loader, rowId);
           if (msg != null)
             return msg;
+          // the chat-scoped loader returns null when the chat is not open; the
+          // global message loader reads the same row from the message store
+          if (n.messageLoader != null && !n.messageLoader.isEmpty ()) {
+            Object store = null;
+            for (java.lang.reflect.Field f :
+              loader.getClass ().getDeclaredFields ()) {
+              if (!f.getType ().getName ().equals ("X.00w"))
+                continue;
+              f.setAccessible (true);
+              Object p = f.get (loader);
+              if (p == null)
+                continue;
+              Object v = p.getClass ().getMethod ("get").invoke (p);
+              if (v != null
+                  && v.getClass ().getName ().equals (n.messageStore)) {
+                store = v;
+                break;
+              }
+            }
+            if (store != null) {
+              Object loaded =
+                cls (n.messageLoader, cl)
+                  .getMethod (
+                    n.mMessageLoad, cls (n.messageStore, cl), long.class
+                  )
+                  .invoke (null, store, rowId);
+              if (loaded != null)
+                return loaded;
+            }
+          }
         }
       } catch (Throwable ignored) {
+        Throwable cause = ignored;
+        if (ignored instanceof java.lang.reflect.InvocationTargetException
+            && ignored.getCause () != null)
+          cause = ignored.getCause ();
+        android.util.Log.i ("WAP", "quote load failed: " + cause);
         // fall back to the minimal quoted message
       }
     }

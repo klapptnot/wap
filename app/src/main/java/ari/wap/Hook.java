@@ -65,13 +65,7 @@ public class Hook extends XposedModule {
     ApplicationInfo app, ClassLoader classLoader, SharedPreferences prefs
   ) {
     String version = installedVersion ();
-    ApplicationInfo module = getModuleApplicationInfo ();
-    // keyed on the module install too, so new shapes search again
-    File cache = new File (
-      app.dataDir,
-      "files/wap-names-" + version + "-"
-        + Integer.toHexString (String.valueOf (module.sourceDir).hashCode ())
-    );
+    File cache = namesCache (app, version);
     boolean ready = Adapter.load (version, cache);
     if (ready)
       hookFeatures (classLoader, prefs);
@@ -88,6 +82,16 @@ public class Hook extends XposedModule {
       if (!ready)
         hookFeatures (classLoader, prefs);
     }, "wap-dex").start ();
+  }
+
+  // keyed on the module install too, so new shapes search again
+  private File namesCache (ApplicationInfo app, String version) {
+    ApplicationInfo module = getModuleApplicationInfo ();
+    String hash =
+      module == null
+        ? "0"
+        : Integer.toHexString (String.valueOf (module.sourceDir).hashCode ());
+    return new File (app.dataDir, "files/wap-names-" + version + "-" + hash);
   }
 
   // there is no application yet when the package loads, so fall back to the
@@ -267,6 +271,7 @@ public class Hook extends XposedModule {
     filter.addAction (Bridge.ACTION_SESSIONS);
     filter.addAction (Bridge.ACTION_SELF_JID);
     filter.addAction (Bridge.ACTION_STATUS);
+    filter.addAction (Bridge.ACTION_RESCAN);
     BroadcastReceiver receiver = new BroadcastReceiver () {
       @Override
       public void onReceive (Context context, Intent intent) {
@@ -297,6 +302,8 @@ public class Hook extends XposedModule {
           handleBridgeSelfJid (intent);
         } else if (Bridge.ACTION_STATUS.equals (intent.getAction ())) {
           handleBridgeStatus (intent);
+        } else if (Bridge.ACTION_RESCAN.equals (intent.getAction ())) {
+          handleBridgeRescan (intent);
         } else {
           handleBridgeQuery (intent);
         }
@@ -654,6 +661,50 @@ public class Hook extends XposedModule {
         report ("bridge: status failed, " + t.getClass ().getSimpleName (), 2);
       }
     }, "wap-status").start ();
+  }
+
+  // deletes the names cache and runs the Dex search again
+  private void handleBridgeRescan (Intent intent) {
+    ResultReceiver result = resultReceiver (intent);
+    if (result == null)
+      return;
+    new Thread (() -> {
+      Bundle out = new Bundle ();
+      try {
+        Context ctx = appContext ();
+        if (ctx == null)
+          throw new Exception ("no context");
+        ApplicationInfo app = ctx.getApplicationInfo ();
+        String version = installedVersion ();
+        File cache = namesCache (app, version);
+        File dir = new File (app.dataDir, "files");
+        File[] files = dir.listFiles ();
+        if (files != null) {
+          for (File f : files) {
+            if (f.getName ().startsWith ("wap-names-"))
+              f.delete ();
+          }
+        }
+        List<String> apks = new ArrayList<> ();
+        apks.add (app.sourceDir);
+        if (app.splitSourceDirs != null)
+          Collections.addAll (apks, app.splitSourceDirs);
+        for (Adapter.Note n : Adapter.search (apks, cache))
+          report (n.text, n.kind);
+        out.putString (
+          Bridge.EXTRA_STATUS, Adapter.checksJson (appClassLoader)
+        );
+        result.send (0, out);
+        report ("bridge: rescan ok", 1);
+      } catch (Throwable t) {
+        out.putString (
+          Bridge.EXTRA_ERROR,
+          t.getClass ().getSimpleName () + ": " + t.getMessage ()
+        );
+        result.send (1, out);
+        report ("bridge: rescan failed, " + t.getClass ().getSimpleName (), 2);
+      }
+    }, "wap-rescan").start ();
   }
 
   // the sender of a broadcast; getSentFromUid is public on API 34+ and is the

@@ -31,6 +31,7 @@ final class Bridge {
   static final String ACTION_SESSIONS = "ari.wap.SESSIONS";
   static final String ACTION_SELF_JID = "ari.wap.SELF_JID";
   static final String ACTION_STATUS = "ari.wap.STATUS";
+  static final String ACTION_RESCAN = "ari.wap.RESCAN";
   static final String ACTION_READY = "ari.wap.READY";
   static final String ACTION_INCOMING = "ari.wap.INCOMING";
   static final String ACTION_MESSAGE = "ari.wap.MESSAGE";
@@ -264,6 +265,26 @@ final class Bridge {
       return out;
     }
     out.putString (EXTRA_STATUS, json);
+    return out;
+  }
+
+  // deletes the names cache and runs the Dex search again
+  static Bundle rescan (Context ctx, SharedPreferences remote) {
+    Bundle out = new Bundle ();
+    ensureReady (ctx, remote);
+    Intent intent = new Intent (ACTION_RESCAN).setPackage ("com.whatsapp");
+    // the Dex search can take longer than the normal query timeout
+    Bundle data = ask (ctx, intent, Math.max (timeout (remote), 60_000));
+    if (data == null) {
+      out.putString (EXTRA_ERROR, "hook did not answer");
+      return out;
+    }
+    String err = data.getString (EXTRA_ERROR);
+    if (err != null) {
+      out.putString (EXTRA_ERROR, err);
+      return out;
+    }
+    out.putBoolean ("ok", true);
     return out;
   }
 
